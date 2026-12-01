@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("pi", {
   maximize: () => ipcRenderer.invoke("window:maximize"),
   windowClose: () => ipcRenderer.invoke("window:close"),
   edit: (command) => ipcRenderer.invoke("window:edit", command),
+  copyText: (text) => ipcRenderer.invoke("clipboard:write", text),
+  openUrl: (url) => ipcRenderer.invoke("shell:openUrl", url),
   resizeStart: (dir) => ipcRenderer.send("window:resize-start", dir),
   resizeMove: () => ipcRenderer.send("window:resize-move"),
   resizeEnd: () => ipcRenderer.send("window:resize-end"),

@@ -84,6 +84,8 @@ declare global {
       maximize: () => Promise<boolean>;
       windowClose: () => Promise<void>;
       edit: (command: "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll") => Promise<void>;
+      copyText: (text: string) => Promise<void>;
+      openUrl: (url: string) => Promise<void>;
       resizeStart: (dir: string) => void;
       resizeMove: () => void;
       resizeEnd: () => void;

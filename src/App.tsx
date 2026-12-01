@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BuiltinCommand, CommandResult, ModelChoice, ProviderConfig, UiRequest, Workspace } from "./global";
 import { actionLabel, applyEvent, historyToChat, type ChatMessage } from "./messages";
+import { Icon } from "./icons";
+import { Markdown } from "./markdown";
 
 const statusText: Record<string, string> = {
   starting: "连接中",
@@ -94,7 +96,9 @@ function FileTree({
               style={{ paddingLeft: 8 + depth * 14 }}
               onClick={() => (entry.directory ? onToggle(entry.path) : onOpen(entry.path))}
             >
-              <i>{entry.directory ? (opened ? "▾" : "▸") : ""}</i>
+              {entry.directory
+                ? <Icon name="chevron-right" size={10} className={opened ? "ic-caret open" : "ic-caret"} />
+                : <Icon name="file" size={12} className="ic-file" />}
               <span>{entry.name}</span>
               {marks[entry.path] ? <em className={`git ${marks[entry.path]}`}>{gitMark[marks[entry.path]]}</em> : null}
             </button>
@@ -109,6 +113,37 @@ function FileTree({
 }
 
 const emptyModel = () => ({ id: "", name: "", contextWindow: 128000, maxTokens: 8192, reasoning: false, image: false });
+
+function highlightMatch(text: string, query: string): ReactNode {
+  const q = query.trim().toLowerCase();
+  if (!q) return text;
+  const idx = text.toLowerCase().indexOf(q);
+  if (idx === -1) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark>{text.slice(idx, idx + q.length)}</mark>
+      {text.slice(idx + q.length)}
+    </>
+  );
+}
+
+function CopyChip({ text, side }: { text: string; side?: "left" | "right" }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      className={side === "left" ? "msg-copy left" : "msg-copy"}
+      onClick={async () => {
+        await window.pi.copyText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1200);
+      }}
+    >
+      <Icon name={copied ? "check" : "copy"} size={11} />
+      {copied ? "已复制" : "复制"}
+    </button>
+  );
+}
 
 function modelValue(model: ModelChoice): string {
   return JSON.stringify([model.provider, model.id]);
@@ -145,6 +180,8 @@ export function App() {
   const [choices, setChoices] = useState<Array<{ id: string; label: string; payload: Record<string, unknown> }>>([]);
   const [dialog, setDialog] = useState<{ workspaceId: string; request: UiRequest } | null>(null);
   const [dialogText, setDialogText] = useState("");
+  const [bgVeil, setBgVeil] = useState(12);
+  const [paletteIndex, setPaletteIndex] = useState(0);
   const [form, setForm] = useState({ id: "", name: "", api: apis[0], baseUrl: "", apiKey: "", clearApiKey: false, models: [emptyModel()] });
   const transcriptRef = useRef<HTMLDivElement>(null);
   const active = workspaces.find((workspace) => workspace.id === activeId) || null;
@@ -567,6 +604,11 @@ export function App() {
       ],
     },
     {
+      id: "bg",
+      label: "背景",
+      items: [],
+    },
+    {
       id: "help",
       label: "帮助",
       items: [
@@ -577,13 +619,20 @@ export function App() {
   ];
 
   return (
-    <div className="app">
+    <div className="app" style={{ "--veil": bgVeil / 100 } as React.CSSProperties}>
       <div className="menubar" onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; void window.pi.maximize(); }}>
-        <strong>PI-Liangzi</strong>
+        <strong><Icon name="terminal" size={15} className="ic-brand" /> PI-Liangzi</strong>
         {menus.map((entry) => (
           <div key={entry.id} className="menu-slot" onMouseEnter={() => { if (menu) setMenu(entry.id); }}>
             <button className={menu === entry.id ? "open" : ""} onClick={() => setMenu(menu === entry.id ? "" : entry.id)}>{entry.label}</button>
             {menu === entry.id ? (
+              entry.id === "bg" ? (
+                <div className="dropdown slider-dropdown">
+                  <div className="slider-head"><span>背景白色遮罩</span><b>{bgVeil}%</b></div>
+                  <input type="range" min={0} max={100} value={bgVeil} onChange={(event) => setBgVeil(Number(event.target.value))} aria-label="背景白色遮罩透明度" />
+                  <div className="slider-scale"><span>全透（只看照片）</span><span>纯白</span></div>
+                </div>
+              ) : (
               <div className="dropdown">
                 {entry.items.map((item, index) => item.separator ? <div key={`s-${index}`} className="sep" /> : (
                   <button key={item.label + index} disabled={item.disabled} onClick={() => chooseMenu(item.action)}>
@@ -592,31 +641,32 @@ export function App() {
                   </button>
                 ))}
               </div>
+              )
             ) : null}
           </div>
         ))}
         <div className="window-controls">
-          <button aria-label="最小化" onClick={() => window.pi.minimize()}>–</button>
-          <button aria-label={maximized ? "还原" : "最大化"} onClick={() => window.pi.maximize()}>{maximized ? "❐" : "□"}</button>
-          <button className="close" aria-label="关闭" onClick={() => window.pi.windowClose()}>×</button>
+          <button aria-label="最小化" onClick={() => window.pi.minimize()}><Icon name="minus" size={15} /></button>
+          <button aria-label={maximized ? "还原" : "最大化"} onClick={() => window.pi.maximize()}><Icon name={maximized ? "restore" : "maximize"} size={13} /></button>
+          <button className="close" aria-label="关闭" onClick={() => window.pi.windowClose()}><Icon name="x" size={15} /></button>
         </div>
       </div>
       <aside className="rail">
         <div className="brand">
           <span>工作区</span>
-          <button className="add" aria-label="打开文件夹" onClick={openFolder}>+</button>
+          <button className="add" aria-label="打开文件夹" onClick={openFolder}><Icon name="folder-plus" size={14} /></button>
         </div>
         <div className="workspace-list">
           {workspaces.map((workspace) => {
-            const live = ["running", "compacting", "retrying"].includes(workspace.status);
             return (
               <div key={workspace.id} className={workspace.id === activeId ? "workspace active" : "workspace"} onClick={() => setActiveId(workspace.id)}>
-                {live || workspace.status === "error" ? <span className={`dot ${workspace.status}`} /> : null}
+                <span className={`dot ${workspace.status}`} />
+                <Icon name="folder" size={15} className="ic-lead" />
                 <span>
                   <b>{workspace.sessionName || workspace.title}</b>
                   <small>{[workspace.sessionName ? workspace.title : "", workspace.modelName || statusText[workspace.status]].filter(Boolean).join(" · ")}</small>
                 </span>
-                <button className="icon-close" aria-label="关闭工作区" onClick={(event) => { event.stopPropagation(); window.pi.closeWorkspace(workspace.id); }}>×</button>
+                <button className="icon-close" aria-label="关闭工作区" onClick={(event) => { event.stopPropagation(); window.pi.closeWorkspace(workspace.id); }}><Icon name="x" size={12} /></button>
               </div>
             );
           })}
@@ -628,24 +678,30 @@ export function App() {
           {active ? (
             <>
               {active.availableModels.length === 0 ? (
-                <button onClick={openSettings}>配置模型</button>
+                <button onClick={openSettings}><Icon name="settings" size={13} /> 配置模型</button>
               ) : (
-                <select
-                  aria-label="模型"
-                  value={active.availableModels.some((model) => model.provider === active.provider && model.id === active.modelId) ? modelValue({ provider: active.provider, id: active.modelId, name: active.modelName }) : ""}
-                  onChange={(event) => changeModel(event.target.value)}
-                >
-                  {active.availableModels.map((model) => (
-                    <option key={modelValue(model)} value={modelValue(model)}>{model.name}</option>
-                  ))}
-                </select>
+                <span className="select-wrap">
+                  <Icon name="cpu" size={13} className="ic-select" />
+                  <select
+                    aria-label="模型"
+                    value={active.availableModels.some((model) => model.provider === active.provider && model.id === active.modelId) ? modelValue({ provider: active.provider, id: active.modelId, name: active.modelName }) : ""}
+                    onChange={(event) => changeModel(event.target.value)}
+                  >
+                    {active.availableModels.map((model) => (
+                      <option key={modelValue(model)} value={modelValue(model)}>{model.name}</option>
+                    ))}
+                  </select>
+                </span>
               )}
               {(active.thinkingLevels || []).length ? (
-                <select aria-label="思考程度" value={active.thinking || active.thinkingLevels[0]} onChange={(event) => changeThinking(event.target.value)}>
-                  {active.thinkingLevels.map((level) => <option key={level} value={level}>{thinkingLabel[level] || level}</option>)}
-                </select>
+                <span className="select-wrap">
+                  <Icon name="lightbulb" size={13} className="ic-select" />
+                  <select aria-label="思考程度" value={active.thinking || active.thinkingLevels[0]} onChange={(event) => changeThinking(event.target.value)}>
+                    {active.thinkingLevels.map((level) => <option key={level} value={level}>{thinkingLabel[level] || level}</option>)}
+                  </select>
+                </span>
               ) : null}
-              <button onClick={() => { setPalette(true); setQuery(""); setMoreCommands(false); }}>命令</button>
+              <button onClick={() => { setPalette(true); setQuery(""); setMoreCommands(false); }}><Icon name="command" size={13} /> 命令</button>
             </>
           ) : null}
         </header>
@@ -653,16 +709,15 @@ export function App() {
           <div className="stage">
           <div className="conversation">
             {active.error ? <div className="banner">{active.error}</div> : null}
-            {active.extStatus ? <div className="status-line">{active.extStatus}</div> : null}
             {fileView && fileView.id === active.id ? (
               <div className="viewer">
                 <div className="viewer-bar">
                   <b title={fileView.path}>{fileView.path}{fileView.text !== fileView.saved ? " · 未保存" : ""}</b>
                   {fileView.binary || fileView.truncated ? null : (
-                    <button className="primary" disabled={fileView.text === fileView.saved} onClick={() => { void saveFile(); }}>保存</button>
+                    <button className="primary" disabled={fileView.text === fileView.saved} onClick={() => { void saveFile(); }}><Icon name="save" size={13} /> 保存</button>
                   )}
-                  <button onClick={() => window.pi.openExternal(active.id, fileView.path)}>用系统打开</button>
-                  <button onClick={() => { if (leaveFile()) setFileView(null); }}>回到对话</button>
+                  <button onClick={() => window.pi.openExternal(active.id, fileView.path)}><Icon name="external-link" size={13} /> 用系统打开</button>
+                  <button onClick={() => { if (leaveFile()) setFileView(null); }}><Icon name="arrow-left" size={13} /> 回到对话</button>
                 </div>
                 {fileView.binary ? <p>这是二进制文件，可以用系统程序打开。</p> : fileView.truncated ? <pre>{fileView.text}{"\n\n… 文件较长，这里不能直接改，请用系统程序修改。"}</pre> : (
                   <textarea value={fileView.text} spellCheck={false} onChange={(event) => setFileView((view) => view ? { ...view, text: event.target.value } : view)} />
@@ -672,7 +727,7 @@ export function App() {
             <div className="transcript" ref={transcriptRef}>
               {messages.length === 0 ? (
                 <div className="empty">
-                  <p>从一件具体的事开始。</p>
+                  <p><Icon name="sparkles" size={13} /> 从一件具体的事开始。</p>
                   <div className="starters">
                     {starters.map((text) => <button className="starter" key={text} onClick={() => send("prompt", text)}>{text}</button>)}
                   </div>
@@ -696,12 +751,18 @@ export function App() {
                       </details>
                     ) : null}
                     {message.role === "user" && message.text ? (
-                      <div className="bubble">{message.text}</div>
+                      <div className="md-wrap bubble-wrap">
+                        <div className="bubble">{message.text}</div>
+                        <CopyChip text={message.text} side="left" />
+                      </div>
                     ) : null}
                     {message.role === "assistant" && (message.text || (streaming && !message.thinking)) ? (
-                      <div className="prose">
-                        {message.text}
-                        {streaming ? <i className="caret" /> : null}
+                      <div className="md-wrap">
+                        <div className="prose md-body">
+                          {message.text ? <Markdown text={message.text} /> : null}
+                          {streaming ? <i className="caret" /> : null}
+                        </div>
+                        {message.text ? <CopyChip text={message.text} /> : null}
                       </div>
                     ) : null}
                     {message.tools.map((tool) => (
@@ -742,13 +803,13 @@ export function App() {
                       }
                     }}
                   />
-                  <button className={busy ? "send stop" : "send"} aria-label={busy ? "停止" : "发送"} onClick={() => (busy ? stop() : send("prompt"))}>{busy ? "■" : "↑"}</button>
+                  <button className={busy ? "send stop" : "send"} aria-label={busy ? "停止" : "发送"} onClick={() => (busy ? stop() : send("prompt"))}><Icon name={busy ? "square" : "arrow-up"} size={15} /></button>
                 </div>
               </div>
             </div>
           </div>
           <aside className="files">
-            <div className="files-title"><span>更改</span><small>{gitState.id === active.id && gitState.repo ? changes.length : ""}</small></div>
+            <div className="files-title"><span><Icon name="git-branch" size={12} /> 更改</span><small>{gitState.id === active.id && gitState.repo ? changes.length : ""}</small></div>
             <div className="changes">
               {gitState.id === active.id && !gitState.repo ? <p>这个文件夹还不是 Git 仓库</p> : null}
               {gitState.id === active.id && gitState.repo && changes.length === 0 ? <p>没有未提交的修改</p> : null}
@@ -763,7 +824,7 @@ export function App() {
                 </button>
               ))}
             </div>
-            <div className="files-title"><span>目录</span></div>
+            <div className="files-title"><span><Icon name="folder" size={12} /> 目录</span></div>
             {fileError ? <p className="file-error">{fileError}</p> : null}
             <div className="files-scroll">
               <FileTree
@@ -782,6 +843,7 @@ export function App() {
           </div>
         ) : (
           <section className="welcome">
+            <div className="welcome-icon"><Icon name="folder-open" size={30} /></div>
             <h1>打开一个文件夹</h1>
             <p>每个文件夹是一个工作区，可以同时开着。模型来自同一份配置，每个工作区各自选择。</p>
             <button className="primary" onClick={openFolder}>打开文件夹</button>
@@ -802,12 +864,42 @@ export function App() {
       )}
       {palette ? (
         <div className="overlay" onMouseDown={() => setPalette(false)}>
-          <div className="sheet" onMouseDown={(event) => event.stopPropagation()}>
-            <input autoFocus value={query} placeholder="搜索命令或注释" onChange={(event) => setQuery(event.target.value)} />
+          <div className="sheet palette" onMouseDown={(event) => event.stopPropagation()}>
+            <input
+              autoFocus
+              value={query}
+              placeholder="搜索命令或注释"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPaletteIndex(0);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setPaletteIndex((current) => Math.min(current + 1, Math.max(paletteItems.length - 1, 0)));
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setPaletteIndex((current) => Math.max(current - 1, 0));
+                } else if (event.key === "Enter") {
+                  const item = paletteItems[Math.min(paletteIndex, Math.max(paletteItems.length - 1, 0))];
+                  if (item) {
+                    event.preventDefault();
+                    chooseCommand(item as BuiltinCommand);
+                  }
+                }
+              }}
+            />
             <div className="menu">
-              {paletteItems.map((command) => (
-                <button key={`${command.group}-${command.name}`} onClick={() => chooseCommand(command as BuiltinCommand)}>
-                  <b>/{command.name}</b>
+              {paletteItems.length === 0 ? <p className="palette-empty">没有匹配的命令</p> : null}
+              {paletteItems.map((command, index) => (
+                <button
+                  key={`${command.group}-${command.name}`}
+                  className={index === paletteIndex ? "active" : ""}
+                  onMouseEnter={() => setPaletteIndex(index)}
+                  onClick={() => chooseCommand(command as BuiltinCommand)}
+                  ref={index === paletteIndex ? (el) => { el?.scrollIntoView({ block: "nearest" }); } : undefined}
+                >
+                  <b><Icon name="command" size={12} /> /{highlightMatch(command.name, query)}</b>
                   <span>{command.summary}</span>
                   <small>{command.group}</small>
                 </button>
@@ -816,6 +908,11 @@ export function App() {
             {!query.trim() ? (
               <button className="more" onClick={() => setMoreCommands((current) => !current)}>{moreCommands ? "只看常用" : "更多命令"}</button>
             ) : null}
+            <div className="palette-hints">
+              <span><b>↑↓</b> 选择</span>
+              <span><b>Enter</b> 执行</span>
+              <span><b>Esc</b> 关闭</span>
+            </div>
           </div>
         </div>
       ) : null}

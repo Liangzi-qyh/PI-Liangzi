@@ -68,6 +68,12 @@ function registerIpc() {
     const method = actions[command];
     if (method) contents[method]();
   });
+  ipcMain.handle("clipboard:write", (_event, text) => {
+    clipboard.writeText(String(text ?? ""));
+  });
+  ipcMain.handle("shell:openUrl", (_event, url) => {
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) shell.openExternal(url);
+  });
   ipcMain.on("window:resize-start", (event, dir) => {
     const target = BrowserWindow.fromWebContents(event.sender);
     if (!target || target.isMaximized()) return;
