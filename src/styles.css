@@ -759,32 +759,6 @@ button.send.stop:hover { background: rgba(90, 90, 100, 0.5); }
   white-space: pre;
 }
 
-/* ---------- 消息复制按钮 ---------- */
-.md-wrap { position: relative; max-width: 100%; min-width: 0; }
-article.assistant .md-wrap { padding-right: 4px; }
-.msg-copy {
-  position: absolute;
-  top: -8px;
-  right: 2px;
-  z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 22px;
-  padding: 0 8px;
-  border-radius: 7px;
-  font-size: 11px;
-  color: #1d1d1f;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  box-shadow: 0 2px 8px rgba(45, 60, 90, 0.14);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.14s ease;
-}
-.md-wrap:hover .msg-copy { opacity: 1; pointer-events: auto; }
-.bubble-wrap .msg-copy.left { right: auto; left: -6px; transform: translateX(-100%); }
-
 /* ---------- 命令面板键盘导航 ---------- */
 .sheet .menu button.active { background: rgba(10, 132, 255, 0.16); }
 .menu button mark, mark { background: rgba(10, 132, 255, 0.24); color: inherit; border-radius: 3px; padding: 0 1px; }

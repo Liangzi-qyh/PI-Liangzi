@@ -128,23 +128,6 @@ function highlightMatch(text: string, query: string): ReactNode {
   );
 }
 
-function CopyChip({ text, side }: { text: string; side?: "left" | "right" }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      className={side === "left" ? "msg-copy left" : "msg-copy"}
-      onClick={async () => {
-        await window.pi.copyText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
-      }}
-    >
-      <Icon name={copied ? "check" : "copy"} size={11} />
-      {copied ? "已复制" : "复制"}
-    </button>
-  );
-}
-
 function modelValue(model: ModelChoice): string {
   return JSON.stringify([model.provider, model.id]);
 }
@@ -751,18 +734,12 @@ export function App() {
                       </details>
                     ) : null}
                     {message.role === "user" && message.text ? (
-                      <div className="md-wrap bubble-wrap">
-                        <div className="bubble">{message.text}</div>
-                        <CopyChip text={message.text} side="left" />
-                      </div>
+                      <div className="bubble">{message.text}</div>
                     ) : null}
                     {message.role === "assistant" && (message.text || (streaming && !message.thinking)) ? (
-                      <div className="md-wrap">
-                        <div className="prose md-body">
-                          {message.text ? <Markdown text={message.text} /> : null}
-                          {streaming ? <i className="caret" /> : null}
-                        </div>
-                        {message.text ? <CopyChip text={message.text} /> : null}
+                      <div className="prose md-body">
+                        {message.text ? <Markdown text={message.text} /> : null}
+                        {streaming ? <i className="caret" /> : null}
                       </div>
                     ) : null}
                     {message.tools.map((tool) => (
