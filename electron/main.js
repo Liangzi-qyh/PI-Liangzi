@@ -1,9 +1,10 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } from "electron";
 import path from "node:path";
+import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Host } from "./host.js";
 import { listFiles, readWorkspaceFile, workspaceFilePath, writeWorkspaceFile } from "./files.js";
-import { gitChanges } from "./git.js";
+import { gitChanges, gitDiff } from "./git.js";
 import { deleteProvider, importModels, maskProviders, saveProvider, testProvider } from "./models.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,6 +39,24 @@ function createWindow() {
     },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // 渲染层日志落盘，便于诊断
+  const logPath = path.join(app.getAppPath(), "renderer.log");
+  const logLine = (text) => {
+    try { appendFileSync(logPath, `[${new Date().toISOString()}] ${text}\n`); } catch {}
+  };
+  win.webContents.on("console-message", (_event, _level, message, lineNumber, sourceId) => {
+    logLine(`[console] ${message} (${sourceId}:${lineNumber})`);
+  });
+  win.webContents.on("preload-error", (_event, preloadPath, error) => {
+    logLine(`[preload-error] ${preloadPath}: ${error}`);
+  });
+  win.webContents.on("did-fail-load", (_event, code, desc, url) => {
+    logLine(`[did-fail-load] ${code} ${desc} ${url}`);
+  });
+  win.webContents.on("render-process-gone", (_event, details) => {
+    logLine(`[render-gone] ${JSON.stringify(details)}`);
+  });
+  logLine("window created");
   win.on("maximize", sendWindowState);
   win.on("unmaximize", sendWindowState);
   if (app.isPackaged) win.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
@@ -109,6 +128,12 @@ function registerIpc() {
   ipcMain.handle("workspace:close", (_event, id) => host.close(id));
   ipcMain.handle("workspace:files", (_event, { id, dir }) => listFiles(host.cwdOf(id), dir || ""));
   ipcMain.handle("workspace:git", (_event, id) => gitChanges(host.cwdOf(id)));
+  ipcMain.handle("workspace:gitDiff", (_event, { id, file }) => gitDiff(host.cwdOf(id), file));
+  ipcMain.handle("workspace:reveal", (_event, { id, file }) => {
+    const target = path.join(host.cwdOf(id), file || "");
+    if (file) shell.showItemInFolder(target);
+    else void shell.openPath(target);
+  });
   ipcMain.handle("workspace:readFile", (_event, { id, file }) => readWorkspaceFile(host.cwdOf(id), file));
   ipcMain.handle("workspace:writeFile", (_event, { id, file, text }) => writeWorkspaceFile(host.cwdOf(id), file, text));
   ipcMain.handle("workspace:openExternal", (_event, { id, file }) => shell.openPath(workspaceFilePath(host.cwdOf(id), file)));

@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld("pi", {
   closeWorkspace: (id) => ipcRenderer.invoke("workspace:close", id),
   listFiles: (id, dir) => ipcRenderer.invoke("workspace:files", { id, dir }),
   gitChanges: (id) => ipcRenderer.invoke("workspace:git", id),
+  gitDiff: (id, file) => ipcRenderer.invoke("workspace:gitDiff", { id, file }),
+  reveal: (id, file) => ipcRenderer.invoke("workspace:reveal", { id, file }),
   readFile: (id, file) => ipcRenderer.invoke("workspace:readFile", { id, file }),
   writeFile: (id, file, text) => ipcRenderer.invoke("workspace:writeFile", { id, file, text }),
   openExternal: (id, file) => ipcRenderer.invoke("workspace:openExternal", { id, file }),

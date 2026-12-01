@@ -53,3 +53,23 @@ export function gitChanges(cwd) {
     });
   });
 }
+
+export function gitDiff(cwd, file) {
+  return new Promise((resolve) => {
+    const child = spawn("git", ["diff", "HEAD", "--", file], { cwd, windowsHide: true });
+    let out = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve("");
+    }, 8000);
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve("");
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve(out);
+    });
+  });
+}

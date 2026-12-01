@@ -164,6 +164,12 @@ const paths: Record<string, ReactNode> = {
     </>
   ),
   check: <path d="m4.5 12.5 5 5 10-11" />,
+  pencil: (
+    <>
+      <path d="M16.8 3.7a2.05 2.05 0 0 1 2.9 2.9L7.3 19 3 20l1-4.3L16.8 3.7Z" />
+      <path d="m14.5 6 3.5 3.5" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 14, className }: { name: string; size?: number; className?: string }) {

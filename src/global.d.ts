@@ -94,6 +94,8 @@ declare global {
       closeWorkspace: (id: string) => Promise<boolean>;
       listFiles: (id: string, dir: string) => Promise<Array<{ name: string; path: string; directory: boolean }>>;
       gitChanges: (id: string) => Promise<{ repo: boolean; changes: Array<{ path: string; code: string; kind: string }> }>;
+      gitDiff: (id: string, file: string) => Promise<string>;
+      reveal: (id: string, file?: string) => Promise<void>;
       readFile: (id: string, file: string) => Promise<{ binary: boolean; size: number; truncated: boolean; text: string }>;
       writeFile: (id: string, file: string, text: string) => Promise<boolean>;
       openExternal: (id: string, file: string) => Promise<string>;

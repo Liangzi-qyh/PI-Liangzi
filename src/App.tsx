@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BuiltinCommand, CommandResult, ModelChoice, ProviderConfig, UiRequest, Workspace } from "./global";
-import { actionLabel, applyEvent, historyToChat, type ChatMessage } from "./messages";
+import { actionLabel, applyEvent, historyToChat, toolKind, type ChatMessage, type ToolCard } from "./messages";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
+import { highlightLines, lineCount } from "./highlight";
 
 const statusText: Record<string, string> = {
   starting: "连接中",
@@ -73,6 +74,7 @@ function FileTree({
   marks,
   onToggle,
   onOpen,
+  onFileContext,
 }: {
   workspaceId: string;
   dir: string;
@@ -83,6 +85,7 @@ function FileTree({
   marks: Record<string, string>;
   onToggle: (path: string) => void;
   onOpen: (path: string) => void;
+  onFileContext?: (path: string, x: number, y: number) => void;
 }) {
   const entries = listings[`${workspaceId}::${dir}`] || [];
   return (
@@ -95,6 +98,12 @@ function FileTree({
               className={selected === entry.path ? "file-row selected" : "file-row"}
               style={{ paddingLeft: 8 + depth * 14 }}
               onClick={() => (entry.directory ? onToggle(entry.path) : onOpen(entry.path))}
+              onContextMenu={(event) => {
+                if (entry.directory) return;
+                event.preventDefault();
+                event.stopPropagation();
+                onFileContext?.(entry.path, event.clientX, event.clientY);
+              }}
             >
               {entry.directory
                 ? <Icon name="chevron-right" size={10} className={opened ? "ic-caret open" : "ic-caret"} />
@@ -112,7 +121,32 @@ function FileTree({
   );
 }
 
-const emptyModel = () => ({ id: "", name: "", contextWindow: 128000, maxTokens: 8192, reasoning: false, image: false });
+type ViewerMode = "read" | "edit" | "diff";
+type Viewer = { id: string; path: string; text: string; saved: string; binary: boolean; truncated: boolean; mode: ViewerMode; diff: string };
+type CtxItem = { label?: string; separator?: boolean; action?: () => void; danger?: boolean };
+
+const TOOL_ICONS: Record<string, string> = { read: "file-text", edit: "pencil", bash: "terminal", search: "search", web: "external-link", other: "cpu" };
+
+function ToolRow({ tool }: { tool: ToolCard }) {
+  const [expanded, setExpanded] = useState(false);
+  const kind = toolKind(tool);
+  const long = tool.output.length > 400 || tool.output.split("\n").length > 10;
+  return (
+    <details key={tool.id} className={tool.error ? "tool error" : "tool"} open={tool.running || undefined}>
+      <summary>
+        <Icon name={TOOL_ICONS[kind] || "cpu"} size={12} className="tool-ic" />
+        <span className="tool-label">{actionLabel(tool)}</span>
+        {tool.running ? <Icon name="refresh" size={12} className="spin tool-status" /> : tool.error ? <Icon name="x" size={12} className="tool-status bad" /> : <Icon name="check" size={12} className="tool-status ok" />}
+      </summary>
+      {tool.output ? <pre className={long && !expanded ? "tool-clamp" : ""}>{tool.output}</pre> : null}
+      {tool.output && long ? (
+        <button className="tool-more" onClick={(event) => { event.preventDefault(); setExpanded((current) => !current); }}>
+          {expanded ? "收起输出" : "展开全部输出"}
+        </button>
+      ) : null}
+    </details>
+  );
+}
 
 function highlightMatch(text: string, query: string): ReactNode {
   const q = query.trim().toLowerCase();
@@ -131,6 +165,8 @@ function highlightMatch(text: string, query: string): ReactNode {
 function modelValue(model: ModelChoice): string {
   return JSON.stringify([model.provider, model.id]);
 }
+
+const emptyModel = () => ({ id: "", name: "", contextWindow: 128000, maxTokens: 8192, reasoning: false, image: false });
 
 export function App() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -152,10 +188,13 @@ export function App() {
   const [maximized, setMaximized] = useState(false);
   const [listings, setListings] = useState<Record<string, FileEntry[]>>({});
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({});
-  const [fileView, setFileView] = useState<{ id: string; path: string; text: string; saved: string; binary: boolean; truncated: boolean } | null>(null);
+  const [fileView, setFileView] = useState<Viewer | null>(null);
   const fileViewRef = useRef(fileView);
   fileViewRef.current = fileView;
   const [fileError, setFileError] = useState("");
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null);
+  const [settingsTab, setSettingsTab] = useState<"providers" | "appearance" | "about">("providers");
+  const [formError, setFormError] = useState("");
   const [gitState, setGitState] = useState<{ id: string; repo: boolean; changes: GitChange[] }>({ id: "", repo: false, changes: [] });
   const [pending, setPending] = useState<BuiltinCommand | null>(null);
   const [pendingText, setPendingText] = useState("");
@@ -163,13 +202,26 @@ export function App() {
   const [choices, setChoices] = useState<Array<{ id: string; label: string; payload: Record<string, unknown> }>>([]);
   const [dialog, setDialog] = useState<{ workspaceId: string; request: UiRequest } | null>(null);
   const [dialogText, setDialogText] = useState("");
-  const [bgVeil, setBgVeil] = useState(12);
+  const [bgVeil, setBgVeil] = useState(100);
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [form, setForm] = useState({ id: "", name: "", api: apis[0], baseUrl: "", apiKey: "", clearApiKey: false, models: [emptyModel()] });
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   const active = workspaces.find((workspace) => workspace.id === activeId) || null;
   const draft = drafts[activeId] || "";
   const busy = active ? ["running", "compacting", "retrying"].includes(active.status) : false;
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [ctxMenu]);
 
   useEffect(() => {
     const applyWorkspace = (workspace: Workspace) => {
@@ -313,10 +365,26 @@ export function App() {
 
   function leaveFile() {
     const current = fileViewRef.current;
-    if (current && !current.binary && !current.truncated && current.text !== current.saved) {
+    if (current && current.mode === "edit" && !current.binary && !current.truncated && current.text !== current.saved) {
       return window.confirm("这个文件还有未保存的修改，确定离开吗？");
     }
     return true;
+  }
+
+  async function openDiff(filePath: string) {
+    if (!active) return;
+    const current = fileViewRef.current;
+    if (current && current.id === active.id && current.path === filePath && current.mode === "diff") return;
+    if (!leaveFile()) return;
+    try {
+      const diff = await window.pi.gitDiff(active.id, filePath);
+      setFileView((view) => view && view.id === active.id && view.path === filePath
+        ? { ...view, mode: "diff", diff }
+        : { id: active.id, path: filePath, text: "", saved: "", binary: false, truncated: false, mode: "diff", diff });
+      setFileError("");
+    } catch (error) {
+      setFileError(error instanceof Error ? error.message : String(error));
+    }
   }
 
   async function saveFile() {
@@ -332,14 +400,18 @@ export function App() {
     }
   }
 
-  async function openFile(filePath: string) {
+  async function openFile(filePath: string, mode: ViewerMode = "read") {
     if (!active) return;
     const current = fileViewRef.current;
-    if (current && current.id === active.id && current.path === filePath) return;
+    if (current && current.id === active.id && current.path === filePath && current.mode !== "diff") {
+      setFileView((view) => view && view.mode !== mode && mode !== "read" ? { ...view, mode } : view);
+      return;
+    }
     if (!leaveFile()) return;
     try {
       const result = await window.pi.readFile(active.id, filePath);
-      setFileView({ id: active.id, path: filePath, text: result.text, saved: result.text, binary: result.binary, truncated: result.truncated });
+      const finalMode: ViewerMode = result.binary || result.truncated ? "read" : mode;
+      setFileView({ id: active.id, path: filePath, text: result.text, saved: result.text, binary: result.binary, truncated: result.truncated, mode: finalMode, diff: "" });
       setFileError("");
     } catch (error) {
       setFileError(error instanceof Error ? error.message : String(error));
@@ -418,6 +490,8 @@ export function App() {
 
   async function openSettings() {
     setSettings(true);
+    setSettingsTab("providers");
+    setFormError("");
     setProviders(await window.pi.providers());
   }
 
@@ -478,6 +552,9 @@ export function App() {
   }
 
   async function saveForm() {
+    if (!form.id.trim()) { setFormError("厂家 ID 不能为空"); return; }
+    if (form.baseUrl && !/^https?:\/\//i.test(form.baseUrl)) { setFormError("接口地址需要以 http(s):// 开头"); return; }
+    setFormError("");
     try {
       const next = await window.pi.saveProvider({
         ...form,
@@ -642,7 +719,24 @@ export function App() {
         <div className="workspace-list">
           {workspaces.map((workspace) => {
             return (
-              <div key={workspace.id} className={workspace.id === activeId ? "workspace active" : "workspace"} onClick={() => setActiveId(workspace.id)}>
+              <div
+                key={workspace.id}
+                className={workspace.id === activeId ? "workspace active" : "workspace"}
+                onClick={() => setActiveId(workspace.id)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setCtxMenu({
+                    x: event.clientX,
+                    y: event.clientY,
+                    items: [
+                      { label: "在资源管理器中显示", action: () => { void window.pi.reveal(workspace.id); } },
+                      { separator: true },
+                      { label: "关闭工作区", danger: true, action: () => { void window.pi.closeWorkspace(workspace.id); } },
+                    ],
+                  });
+                }}
+              >
                 <span className={`dot ${workspace.status}`} />
                 <Icon name="folder" size={15} className="ic-lead" />
                 <span>
@@ -695,15 +789,51 @@ export function App() {
             {fileView && fileView.id === active.id ? (
               <div className="viewer">
                 <div className="viewer-bar">
-                  <b title={fileView.path}>{fileView.path}{fileView.text !== fileView.saved ? " · 未保存" : ""}</b>
-                  {fileView.binary || fileView.truncated ? null : (
+                  <div className="crumbs" title={fileView.path}>
+                    {fileView.path.split("/").map((part, index, all) => (
+                      <span key={index} className={index === all.length - 1 ? "crumb last" : "crumb"}>{part}{index < all.length - 1 ? <i>›</i> : null}</span>
+                    ))}
+                  </div>
+                  {fileView.mode === "edit" && fileView.text !== fileView.saved ? <em className="unsaved">未保存</em> : null}
+                  {fileView.mode === "diff" ? <em className="mode-tag">改动对比</em> : null}
+                  {fileView.mode === "diff" ? (
+                    <button onClick={() => { void openFile(fileView.path, "read"); }}><Icon name="file-text" size={13} /> 查看文件</button>
+                  ) : fileView.mode === "read" && !fileView.binary && !fileView.truncated ? (
+                    <button onClick={() => setFileView((view) => view ? { ...view, mode: "edit" } : view)}><Icon name="pencil" size={13} /> 编辑</button>
+                  ) : null}
+                  {fileView.mode === "edit" ? (
                     <button className="primary" disabled={fileView.text === fileView.saved} onClick={() => { void saveFile(); }}><Icon name="save" size={13} /> 保存</button>
-                  )}
-                  <button onClick={() => window.pi.openExternal(active.id, fileView.path)}><Icon name="external-link" size={13} /> 用系统打开</button>
-                  <button onClick={() => { if (leaveFile()) setFileView(null); }}><Icon name="arrow-left" size={13} /> 回到对话</button>
+                  ) : null}
+                  <button onClick={() => window.pi.openExternal(active.id, fileView.path)}><Icon name="external-link" size={13} /> 系统</button>
+                  <button onClick={() => { if (leaveFile()) setFileView(null); }}><Icon name="arrow-left" size={13} /> 返回</button>
                 </div>
-                {fileView.binary ? <p>这是二进制文件，可以用系统程序打开。</p> : fileView.truncated ? <pre>{fileView.text}{"\n\n… 文件较长，这里不能直接改，请用系统程序修改。"}</pre> : (
-                  <textarea value={fileView.text} spellCheck={false} onChange={(event) => setFileView((view) => view ? { ...view, text: event.target.value } : view)} />
+                {fileView.mode === "diff" ? (
+                  <div className="diff-view">
+                    {fileView.diff ? fileView.diff.split("\n").map((line, index) => {
+                      const cls = line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff") || line.startsWith("index ") ? "meta" : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
+                      return <div key={index} className={`diff-line ${cls}`}><span className="diff-no">{index + 1}</span><span className="diff-text">{line || " "}</span></div>;
+                    }) : <p className="diff-empty">没有未暂存的改动内容（可能是新文件或改动已暂存）</p>}
+                  </div>
+                ) : fileView.binary ? (
+                  <p>这是二进制文件，可以用系统程序打开。</p>
+                ) : fileView.mode === "read" ? (
+                  <div className="code-scroll">
+                    <div className="v-gutter">{Array.from({ length: lineCount(fileView.text) }, (_, n) => <span key={n}>{n + 1}</span>)}</div>
+                    <pre className="v-code"><code>{highlightLines(fileView.text, fileView.path).map((line, index) => <div key={index} className="v-line">{line.length ? line : " "}</div>)}</code></pre>
+                  </div>
+                ) : fileView.truncated ? (
+                  <p>… 文件较长，这里不能直接改，请用系统程序修改。</p>
+                ) : (
+                  <div className="editor">
+                    <div className="v-gutter" ref={gutterRef}>{Array.from({ length: lineCount(fileView.text) }, (_, n) => <span key={n}>{n + 1}</span>)}</div>
+                    <textarea
+                      ref={editorRef}
+                      value={fileView.text}
+                      spellCheck={false}
+                      onScroll={(event) => { if (gutterRef.current) gutterRef.current.scrollTop = event.currentTarget.scrollTop; }}
+                      onChange={(event) => setFileView((view) => view ? { ...view, text: event.target.value } : view)}
+                    />
+                  </div>
                 )}
               </div>
             ) : (
@@ -720,7 +850,23 @@ export function App() {
                 const streaming = busy && index === messages.length - 1 && message.role === "assistant";
                 const seconds = message.thinkingMs && message.thinkingMs >= 1000 ? Math.round(message.thinkingMs / 1000) : 0;
                 return (
-                  <article key={message.key} className={message.role}>
+                  <article
+                    key={message.key}
+                    className={message.role}
+                    onContextMenu={(event) => {
+                      if (!message.text) return;
+                      event.preventDefault();
+                      const full = messages.map((item) => item.text).filter(Boolean).join("\n\n");
+                      setCtxMenu({
+                        x: event.clientX,
+                        y: event.clientY,
+                        items: [
+                          { label: "复制这条消息", action: () => { void window.pi.copyText(message.text); setNotice("已复制"); } },
+                          { label: "复制整段对话", action: () => { void window.pi.copyText(full); setNotice("已复制整段对话"); } },
+                        ],
+                      });
+                    }}
+                  >
                     {message.thinking && !message.text ? (
                       <details className="thinking" open>
                         <summary>思考</summary>
@@ -743,10 +889,7 @@ export function App() {
                       </div>
                     ) : null}
                     {message.tools.map((tool) => (
-                      <details key={`${tool.id}-${tool.running ? "run" : "done"}`} className={tool.error ? "tool error" : "tool"} open={tool.running || undefined}>
-                        <summary>{actionLabel(tool)}</summary>
-                        {tool.output ? <pre>{tool.output}</pre> : null}
-                      </details>
+                      <ToolRow key={`${tool.id}-${tool.running ? "run" : "done"}`} tool={tool} />
                     ))}
                   </article>
                 );
@@ -768,6 +911,21 @@ export function App() {
                   <textarea
                     value={draft}
                     placeholder={busy ? "生成中。Enter 是现在改口。" : "输入任务。行首按 / 或 Ctrl+K 打开命令。"}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.currentTarget.focus();
+                      setCtxMenu({
+                        x: event.clientX,
+                        y: event.clientY,
+                        items: [
+                          { label: "剪切", action: () => void window.pi.edit("cut") },
+                          { label: "复制", action: () => void window.pi.edit("copy") },
+                          { label: "粘贴", action: () => void window.pi.edit("paste") },
+                          { separator: true, label: "" },
+                          { label: "全选", action: () => void window.pi.edit("selectAll") },
+                        ],
+                      });
+                    }}
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "/" && !draft) {
@@ -793,7 +951,7 @@ export function App() {
               {changes.map((change) => (
                 <button key={`${change.kind}-${change.path}`} className="change-row" onClick={() => {
                   if (change.kind === "deleted") setFileError("这个文件已从工作区删除");
-                  else void openFile(change.path);
+                  else void openDiff(change.path);
                 }}>
                   <em className={`git ${change.kind}`}>{gitMark[change.kind] || "M"}</em>
                   <span title={change.path}>{change.path}</span>
@@ -814,6 +972,19 @@ export function App() {
                 marks={marks}
                 onToggle={toggleDir}
                 onOpen={openFile}
+                onFileContext={(path, x, y) => {
+                  setCtxMenu({
+                    x,
+                    y,
+                    items: [
+                      { label: "打开", action: () => { void openFile(path, "read"); } },
+                      { label: "编辑", action: () => { void openFile(path, "edit"); } },
+                      { label: "用系统程序打开", action: () => { if (active) void window.pi.openExternal(active.id, path); } },
+                      { separator: true },
+                      { label: "复制路径", action: () => { void window.pi.copyText(path); setNotice("路径已复制"); } },
+                    ],
+                  });
+                }}
               />
             </div>
           </aside>
@@ -926,12 +1097,21 @@ export function App() {
       {settings ? (
         <div className="overlay" onMouseDown={() => setSettings(false)}>
           <div className="sheet wide" onMouseDown={(event) => event.stopPropagation()}>
-            <h2>模型配置</h2>
+            <h2>{settingsTab === "providers" ? "模型厂家" : settingsTab === "appearance" ? "外观" : "关于"}</h2>
+            <div className="settings-body">
+              <div className="settings-nav">
+                <button className={settingsTab === "providers" ? "active" : ""} onClick={() => setSettingsTab("providers")}><Icon name="cpu" size={14} /> 模型厂家</button>
+                <button className={settingsTab === "appearance" ? "active" : ""} onClick={() => setSettingsTab("appearance")}><Icon name="sparkles" size={14} /> 外观</button>
+                <button className={settingsTab === "about" ? "active" : ""} onClick={() => setSettingsTab("about")}><Icon name="message-circle" size={14} /> 关于</button>
+              </div>
+              <div className="settings-content">
+            {settingsTab === "providers" ? (
+            <>
             <p>写进 Pi 的 models.json。保存后，每个已打开的工作区都能选到这些模型。</p>
             <div className="provider-list">
               {providers.map((provider) => (
                 <div className="provider-card" key={provider.id}>
-                  <b>{provider.name}</b>
+                  <b><Icon name="cpu" size={13} /> {provider.name}</b>
                   <span>{apiNames[provider.api] || provider.api || "内置"} · {provider.baseUrl || "默认地址"} · {provider.hasApiKey ? "已有密钥" : "无密钥"}</span>
                   <small>{provider.models.map((model) => model.name).join("、") || "使用厂家自带模型"}</small>
                   {tests[provider.id] ? <em className={tests[provider.id] === "连接成功" ? "ok" : ""}>{tests[provider.id]}</em> : null}
@@ -1016,9 +1196,36 @@ export function App() {
                 setProviders(await window.pi.providers());
                 setNotice(imported.replaced.length ? `已导入，覆盖了 ${imported.replaced.join("、")}` : "已导入");
               }}>导入 models.json</button>
+              {formError ? <em className="form-error">{formError}</em> : null}
               {editing ? <button className="primary" onClick={saveForm}>保存</button> : null}
-              {editing ? <button onClick={() => setEditing(false)}>取消</button> : null}
+              {editing ? <button onClick={() => { setEditing(false); setFormError(""); }}>取消</button> : null}
               <button onClick={() => setSettings(false)}>关闭</button>
+            </div>
+            </>
+            ) : null}
+            {settingsTab === "appearance" ? (
+              <div className="appearance-block">
+                <div className="slider-head"><span>背景白色遮罩</span><b>{bgVeil}%</b></div>
+                <input type="range" min={0} max={100} value={bgVeil} onChange={(event) => setBgVeil(Number(event.target.value))} aria-label="背景白色遮罩透明度" />
+                <div className="slider-scale"><span>全透（只看照片）</span><span>纯白</span></div>
+                <p className="settings-note">菜单栏「背景」菜单里也可以随时调节。</p>
+              </div>
+            ) : null}
+            {settingsTab === "about" ? (
+              <div className="about-block">
+                <div className="welcome-icon"><Icon name="terminal" size={26} /></div>
+                <h3>PI-Liangzi <small>v0.2.0</small></h3>
+                <p>Pi 的桌面工作区。每个文件夹单独对话，模型来自同一份配置。</p>
+                <p className="dim">
+                  反馈与源码：
+                  <a
+                    href="https://github.com/Liangzi-qyh/PI-Liangzi"
+                    onClick={(event) => { event.preventDefault(); void window.pi.openUrl("https://github.com/Liangzi-qyh/PI-Liangzi"); }}
+                  >github.com/Liangzi-qyh/PI-Liangzi</a>
+                </p>
+              </div>
+            ) : null}
+              </div>
             </div>
           </div>
         </div>
@@ -1077,6 +1284,28 @@ export function App() {
         </div>
       ) : null}
       {notice ? <button className="toast" onClick={() => setNotice("")}>{notice}</button> : null}
+      {ctxMenu ? (
+        <div
+          className="ctxmenu"
+          style={{ left: Math.min(ctxMenu.x, window.innerWidth - 260), top: Math.min(ctxMenu.y, window.innerHeight - 240) }}
+        >
+          {ctxMenu.items.map((item, index) =>
+            item.separator ? <div key={`s-${index}`} className="sep" /> : (
+              <button
+                key={item.label}
+                className={item.danger ? "danger" : ""}
+                onMouseDown={(event) => {
+                  event.stopPropagation();
+                  item.action?.();
+                  setCtxMenu(null);
+                }}
+              >
+                <span>{item.label}</span>
+              </button>
+            )
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

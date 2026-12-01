@@ -7,6 +7,18 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // 最早期的错误捕获：模块加载失败也能看见，而不是透明白屏
+      window.addEventListener("error", function (event) {
+        var node = document.getElementById("fatal-error") || document.body.appendChild(document.createElement("div"));
+        node.id = "fatal-error";
+        node.style.cssText = "position:fixed;inset:0;z-index:99999;background:#fff;color:#c0392b;font:12px/1.6 Consolas,monospace;padding:16px;overflow:auto;white-space:pre-wrap";
+        node.textContent += "[加载错误] " + (event.message || "") + "\n" + (event.filename || "") + ":" + (event.lineno || "") + "\n\n";
+      });
+      window.addEventListener("unhandledrejection", function (event) {
+        console.error("[unhandledrejection]", event.reason);
+      });
+    </script>
     <script type="module" src="/main.tsx"></script>
   </body>
 </html>

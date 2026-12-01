@@ -220,3 +220,15 @@ export function applyEvent(messages: ChatMessage[], event: { type?: string; mess
   }
   return next;
 }
+
+export type ToolKind = "read" | "edit" | "bash" | "search" | "web" | "other";
+
+export function toolKind(tool: ToolCard): ToolKind {
+  const n = tool.name.toLowerCase();
+  if (n === "read") return "read";
+  if (n === "edit" || n === "write") return "edit";
+  if (n === "bash" || n === "powershell" || n.includes("exec") || n.includes("command")) return "bash";
+  if (n.includes("grep") || n.includes("search") || n.includes("find") || n.includes("glob")) return "search";
+  if (n.includes("web") || n.includes("fetch")) return "web";
+  return "other";
+}
