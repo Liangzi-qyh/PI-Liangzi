@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { BackgroundInfo, BuiltinCommand, CommandResult, ContextUsageInfo, GithubState, ModelChoice, ProviderConfig, SessionInfo, SessionStatsInfo, UiRequest, Workspace } from "./global";
+import type { BackgroundInfo, BuiltinCommand, CommandResult, ContextUsageInfo, ExtCatalogItem, GithubState, ModelChoice, ProviderConfig, SessionInfo, SessionStatsInfo, UiRequest, Workspace } from "./global";
 import { actionLabel, applyEvent, historyToChat, toolKind, type ChatMessage, type ToolCard } from "./messages";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
@@ -217,7 +217,13 @@ export function App() {
   fileViewRef.current = fileView;
   const [fileError, setFileError] = useState("");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null);
-  const [settingsTab, setSettingsTab] = useState<"providers" | "appearance" | "account" | "about">("providers");
+  const [settingsTab, setSettingsTab] = useState<"providers" | "appearance" | "account" | "extensions" | "about">("providers");
+  const [extCatalog, setExtCatalog] = useState<ExtCatalogItem[]>([]);
+  const [extQuery, setExtQuery] = useState("");
+  const [extInstalled, setExtInstalled] = useState<string[]>([]);
+  const [extBusy, setExtBusy] = useState("");
+  const [extLoading, setExtLoading] = useState(false);
+  const [extError, setExtError] = useState("");
   const [github, setGithub] = useState<GithubState | null>(null);
   const [ghClientId, setGhClientId] = useState("");
   const [ghSecret, setGhSecret] = useState("");
@@ -932,6 +938,64 @@ export function App() {
     }
   }
 
+  function formatDownloads(count: number): string {
+    return count >= 10000 ? `${(count / 10000).toFixed(1)} 万` : String(count);
+  }
+
+  async function loadExtensions() {
+    setExtLoading(true);
+    setExtError("");
+    try {
+      const [catalog, installed] = await Promise.all([window.pi.extCatalog(), window.pi.extList()]);
+      setExtCatalog(catalog.ok && catalog.items ? catalog.items : []);
+      setExtError(catalog.ok ? "" : catalog.error || "目录获取失败");
+      setExtInstalled(installed);
+    } catch (error) {
+      setExtError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setExtLoading(false);
+    }
+  }
+
+  async function reloadAllWorkspaces() {
+    for (const workspace of workspaces) {
+      try { await window.pi.reload(workspace.id); } catch {}
+    }
+  }
+
+  async function installExtension(source: string) {
+    setExtBusy(source);
+    try {
+      const res = await window.pi.extInstall(source);
+      if (res.ok) {
+        setNotice(`插件 ${source.replace(/^npm:/, "")} 安装成功，已重新加载工作区`);
+        setExtInstalled(await window.pi.extList());
+        await reloadAllWorkspaces();
+      } else {
+        setNotice(`安装失败：${res.error || "未知错误"}`);
+      }
+    } finally {
+      setExtBusy("");
+    }
+  }
+
+  async function removeExtension(source: string) {
+    if (!window.confirm(`确定移除插件 ${source.replace(/^npm:/, "")}？移除后需要重新加载工作区。`)) return;
+    setExtBusy(source);
+    try {
+      const res = await window.pi.extRemove(source);
+      if (res.ok) {
+        setNotice(`插件 ${source.replace(/^npm:/, "")} 已移除`);
+        setExtInstalled(await window.pi.extList());
+        await reloadAllWorkspaces();
+      } else {
+        setNotice(`移除失败：${res.error || "未知错误"}`);
+      }
+    } finally {
+      setExtBusy("");
+    }
+  }
+
   const menus: Array<{ id: string; label: string; items: Array<{ label: string; shortcut?: string; disabled?: boolean; separator?: boolean; action?: () => void }> }> = [
     {
       id: "file",
@@ -1591,12 +1655,13 @@ export function App() {
       {settings ? (
         <div className="overlay" onMouseDown={() => setSettings(false)}>
           <div className="sheet wide" onMouseDown={(event) => event.stopPropagation()}>
-            <h2>{settingsTab === "providers" ? "模型厂家" : settingsTab === "appearance" ? "外观" : settingsTab === "account" ? "GitHub 账号" : "关于"}</h2>
+            <h2>{settingsTab === "providers" ? "模型厂家" : settingsTab === "appearance" ? "外观" : settingsTab === "account" ? "GitHub 账号" : settingsTab === "extensions" ? "扩展 · 社区插件" : "关于"}</h2>
             <div className="settings-body">
               <div className="settings-nav">
                 <button className={settingsTab === "providers" ? "active" : ""} onClick={() => setSettingsTab("providers")}><Icon name="cpu" size={14} /> 模型厂家</button>
                 <button className={settingsTab === "appearance" ? "active" : ""} onClick={() => setSettingsTab("appearance")}><Icon name="sparkles" size={14} /> 外观</button>
                 <button className={settingsTab === "account" ? "active" : ""} onClick={() => setSettingsTab("account")}><Icon name="github" size={14} /> 账号</button>
+                <button className={settingsTab === "extensions" ? "active" : ""} onClick={() => { setSettingsTab("extensions"); void loadExtensions(); }}><Icon name="package" size={14} /> 扩展</button>
                 <button className={settingsTab === "about" ? "active" : ""} onClick={() => setSettingsTab("about")}><Icon name="message-circle" size={14} /> 关于</button>
               </div>
               <div className="settings-content">
@@ -1773,10 +1838,64 @@ export function App() {
                 ) : null}
               </div>
             ) : null}
+            {settingsTab === "extensions" ? (
+              <div className="ext-pane">
+                {extError ? (
+                  <div className="ext-error">{extError} <button onClick={() => void loadExtensions()}>重试</button></div>
+                ) : null}
+                <div className="ext-search">
+                  <input
+                    value={extQuery}
+                    onChange={(event) => setExtQuery(event.target.value)}
+                    placeholder="搜索社区插件，如 web、mcp、memory…"
+                  />
+                  <button onClick={() => { void window.pi.openUrl("https://pi.dev/packages"); }} title="打开官方插件画廊 pi.dev/packages">官方画廊</button>
+                </div>
+                <div className="ext-section">
+                  <h4>已安装（{extInstalled.length}）<small>安装/移除后自动重新加载所有工作区</small></h4>
+                  {extInstalled.length ? extInstalled.map((source) => (
+                    <div className="ext-row installed" key={source}>
+                      <Icon name="package" size={14} />
+                      <span className="ext-name">{source.replace(/^npm:/, "")}</span>
+                      <span className="ext-meta">{source}</span>
+                      <button className="ghost" disabled={extBusy === source} onClick={() => void removeExtension(source)}>{extBusy === source ? "移除中…" : "移除"}</button>
+                    </div>
+                  )) : <p className="dim">尚未安装任何插件</p>}
+                </div>
+                <div className="ext-section">
+                  <h4>社区目录{extCatalog.length ? ` · ${extCatalog.length} 个插件` : ""}{extQuery ? ` · 搜索“${extQuery}”` : " · 按下载量排序"}</h4>
+                  {extLoading ? <p className="dim">正在获取 pi.dev 插件目录…</p> : null}
+                  {!extLoading && !extCatalog.length && !extError ? <p className="dim">目录为空</p> : null}
+                  <div className="ext-list">
+                    {(extQuery.trim()
+                      ? extCatalog.filter((item) => item.name.toLowerCase().includes(extQuery.trim().toLowerCase()) || item.description.toLowerCase().includes(extQuery.trim().toLowerCase()))
+                      : extCatalog
+                    ).slice(0, 40).map((item) => {
+                      const source = `npm:${item.name}`;
+                      const installedAlready = extInstalled.includes(source);
+                      return (
+                        <div className="ext-row" key={item.name}>
+                          <div className="ext-main">
+                            <span className="ext-name">{item.name}</span>
+                            <span className="ext-meta">{formatDownloads(item.downloads)} 下载{item.types.length ? " · " + item.types.join(" / ") : ""}</span>
+                            {item.description ? <p className="ext-desc">{item.description}</p> : null}
+                          </div>
+                          {installedAlready ? (
+                            <span className="ext-badge"><Icon name="check" size={12} /> 已安装</span>
+                          ) : (
+                            <button disabled={extBusy === item.name} onClick={() => void installExtension(source)}>{extBusy === item.name ? "安装中…" : "安装"}</button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ) : null}
             {settingsTab === "about" ? (
               <div className="about-block">
                 <div className="welcome-icon"><Icon name="terminal" size={26} /></div>
-                <h3>PI-Liangzi <small>v0.2.0</small></h3>
+                <h3>PI-Liangzi <small>v0.4.1</small></h3>
                 <p>Pi 的桌面工作区。每个文件夹单独对话，模型来自同一份配置。</p>
                 <p className="dim">
                   反馈与源码：

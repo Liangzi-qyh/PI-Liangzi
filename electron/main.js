@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, screen, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, screen, shell } from "electron";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Host } from "./host.js";
 import { listFiles, readWorkspaceFile, workspaceFilePath, writeWorkspaceFile } from "./files.js";
 import { gitChanges, gitDiff, commitAndPush } from "./git.js";
-import { deleteProvider, importModels, maskProviders, readJson, saveProvider, testProvider, writeJson, desktopDir } from "./models.js";
+import { deleteProvider, importModels, agentDir, maskProviders, readJson, saveProvider, testProvider, writeJson, desktopDir } from "./models.js";
 import { githubState, setCredentials, startLogin, cancelLogin, logout as githubLogout, repoFromRemote, createIssue } from "./github.js";
 
 // ---------- 背景管理系统：用户自定义背景存 ~/.pi/desktop/backgrounds ----------
@@ -314,6 +314,104 @@ function registerIpc() {
       return false;
     }
   });
+
+  // ---------- 扩展（Pi 插件包）----------
+  const piCliPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js");
+
+  function runPiCli(args, timeoutMs = 600000) {
+    return new Promise((resolve) => {
+      let out = "";
+      let child;
+      try {
+        child = spawn(process.execPath, [piCliPath, ...args], {
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      } catch (error) {
+        resolve({ ok: false, error: error.message });
+        return;
+      }
+      child.stdout.on("data", (c) => { out += c; });
+      child.stderr.on("data", (c) => { out += c; });
+      const timer = setTimeout(() => {
+        try { child.kill(); } catch {}
+        resolve({ ok: false, error: "操作超时（10 分钟），请检查网络后重试", output: out.slice(-2000) });
+      }, timeoutMs);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolve({ ok: code === 0, output: out.slice(-2000).trim(), error: code === 0 ? undefined : out.slice(-400).trim() || `退出码 ${code}` });
+      });
+      child.on("error", (error) => {
+        clearTimeout(timer);
+        resolve({ ok: false, error: error.message });
+      });
+    });
+  }
+
+  let extCatalogCache = { at: 0, items: [] };
+
+  function parseCatalog(html) {
+    const decode = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+    const re = /data-package-name="([^"]+)"\s+data-package-search="([^"]*)"\s+data-package-types="([^"]*)"\s+data-package-downloads="(\d+)"\s+data-package-date="(\d+)"/g;
+    const items = [];
+    let m;
+    while ((m = re.exec(html))) {
+      items.push({
+        name: decode(m[1]),
+        description: decode(m[2]).replace(/\s+/g, " ").trim().slice(0, 220),
+        types: m[3] ? m[3].split(/[\s,]+/).filter(Boolean) : [],
+        downloads: Number(m[4]) || 0,
+        updated: Number(m[5]) || 0,
+      });
+    }
+    items.sort((a, b) => b.downloads - a.downloads);
+    return items;
+  }
+
+  ipcMain.handle("ext:catalog", async () => {
+    const now = Date.now();
+    if (extCatalogCache.items.length && now - extCatalogCache.at < 3600000) {
+      return { ok: true, items: extCatalogCache.items, cached: true };
+    }
+    try {
+      const res = await net.fetch("https://pi.dev/packages", { signal: AbortSignal.timeout(20000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      const items = parseCatalog(html);
+      if (!items.length) throw new Error("目录解析为空");
+      extCatalogCache = { at: now, items };
+      try { writeJson(path.join(desktopDir, "catalog.json"), { at: now, items }); } catch {}
+      return { ok: true, items };
+    } catch (error) {
+      try {
+        const snap = readJson(path.join(desktopDir, "catalog.json"), null);
+        if (snap && Array.isArray(snap.items) && snap.items.length) {
+          extCatalogCache = { at: now, items: snap.items };
+          return { ok: true, items: snap.items, cached: true, stale: true };
+        }
+      } catch {}
+      return { ok: false, error: `获取插件目录失败：${error.message}` };
+    }
+  });
+
+  ipcMain.handle("ext:list", () => {
+    const settings = readJson(path.join(agentDir, "settings.json"), {});
+    return Array.isArray(settings.packages) ? settings.packages : [];
+  });
+
+  ipcMain.handle("ext:install", (_event, { source }) => {
+    const src = String(source || "").trim();
+    if (!src) return Promise.resolve({ ok: false, error: "缺少插件来源" });
+    return runPiCli(["install", src]);
+  });
+
+  ipcMain.handle("ext:remove", (_event, { source }) => {
+    const src = String(source || "").trim();
+    if (!src) return Promise.resolve({ ok: false, error: "缺少插件来源" });
+    return runPiCli(["remove", src]);
+  });
+
   ipcMain.handle("workspace:reload", (_event, id) => host.reload(id));
   ipcMain.handle("workspace:command", async (_event, { id, name, payload }) => {
     if (name === "import") {

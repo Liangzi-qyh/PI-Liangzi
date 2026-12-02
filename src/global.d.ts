@@ -6,6 +6,14 @@ export type ModelChoice = {
   reasoning?: boolean;
 };
 
+export type ExtCatalogItem = {
+  name: string;
+  description: string;
+  types: string[];
+  downloads: number;
+  updated: number;
+};
+
 export type DynamicCommand = {
   name: string;
   summary: string;
@@ -143,6 +151,11 @@ declare global {
       bgAdd: () => Promise<Array<{ id: string; name: string }>>;
       bgData: (id: string) => Promise<string>;
       bgDelete: (id: string) => Promise<boolean>;
+      reload: (id: string) => Promise<boolean>;
+      extCatalog: () => Promise<{ ok: boolean; items?: ExtCatalogItem[]; cached?: boolean; stale?: boolean; error?: string }>;
+      extList: () => Promise<string[]>;
+      extInstall: (source: string) => Promise<{ ok: boolean; output?: string; error?: string }>;
+      extRemove: (source: string) => Promise<{ ok: boolean; output?: string; error?: string }>;
       updateCheck: () => Promise<{ status: "available" | "latest" | "error" | "dev"; version?: string; message?: string }>;
       appZoom: (delta: number) => Promise<boolean>;
       onFocusWorkspace: (callback: (payload: { id: string }) => void) => () => void;
