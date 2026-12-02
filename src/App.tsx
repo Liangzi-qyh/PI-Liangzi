@@ -36,16 +36,6 @@ const apiNames: Record<string, string> = {
   "google-generative-ai": "Google",
 };
 
-const thinkingLabel: Record<string, string> = {
-  off: "关闭",
-  minimal: "极少",
-  low: "简短",
-  medium: "标准",
-  high: "深入",
-  xhigh: "更深入",
-  max: "最长",
-};
-
 const featuredCommands = ["new", "resume", "model", "thinking", "compact", "copy", "export", "trust", "reload", "settings"];
 
 const starters = ["说明这个项目", "找出可能的错误", "列出接下来可以做的事"];
@@ -875,7 +865,7 @@ export function App() {
     try {
       if (command.input === "thinking") {
         const levels = await window.pi.thinkingLevels(active.id);
-        setChoices(levels.map((level) => ({ id: level, label: thinkingLabel[level] || level, payload: { level } })));
+        setChoices(levels.map((level) => ({ id: level, label: level, payload: { level } })));
       } else if (command.input === "session") {
         const sessions = await window.pi.sessions(active.id);
         setChoices(sessions.map((session) => ({ id: session.path, label: session.name, payload: { path: session.path } })));
@@ -1085,7 +1075,7 @@ export function App() {
           { separator: true, label: "" },
         ] : [{ label: "配置模型…", action: () => { void openSettings(); } }, { separator: true, label: "" }]),
         ...((active?.thinkingLevels || []).map((level) => ({
-          label: `${active?.thinking === level ? "✓ " : ""}思考：${thinkingLabel[level] || level}`,
+          label: `${active?.thinking === level ? "✓ " : ""}思考：${level}`,
           action: () => { void changeThinking(level); },
         }))),
         { separator: true, label: "" },
@@ -1278,7 +1268,7 @@ export function App() {
                 <span className="select-wrap">
                   <Icon name="lightbulb" size={13} className="ic-select" />
                   <select aria-label="思考程度" value={active.thinking || active.thinkingLevels[0]} onChange={(event) => changeThinking(event.target.value)}>
-                    {active.thinkingLevels.map((level) => <option key={level} value={level}>{thinkingLabel[level] || level}</option>)}
+                    {active.thinkingLevels.map((level) => <option key={level} value={level}>{level}</option>)}
                   </select>
                 </span>
               ) : null}

@@ -58,7 +58,7 @@ PI-Liangzi 是 [Pi 编码智能体](https://www.npmjs.com/package/@earendil-work
 - **命令面板**：Ctrl+K 唤起，内置命令 + 工作区扩展命令 + 提示模板 + 技能
 - **右键菜单**：工作区（资源管理器定位/关闭）、消息（复制）、文件树（打开/编辑/系统打开）、输入框（剪贴板操作）
 - 多厂家模型：OpenAI 兼容 / OpenAI Responses / Anthropic / Google，密钥本地保存、脱敏显示
-- 思考档位：关闭 → 极少 → 简短 → 标准 → 深入 → 更深入 → 最长
+- 思考档位：off → minimal → low → medium → high → xhigh → max（按模型实际支持显示）
 - 无边框窗口：拖拽移动、四边八向缩放、最大化/全屏，窗口状态实时同步
 
 ## 🚀 快速开始
