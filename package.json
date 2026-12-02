@@ -1,7 +1,7 @@
 {
   "name": "pi-desktop",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "type": "module",
   "main": "electron/main.js",
   "description": "Pi 编码智能体的桌面工作台：多工作区、多模态输入、GitHub 账号体系",

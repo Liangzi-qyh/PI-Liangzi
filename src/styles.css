@@ -1451,3 +1451,27 @@ button, .workspace, .file-row, .change-row { transition: background-color 0.12s 
   background: rgba(52, 199, 89, 0.14); padding: 3px 8px; border-radius: 999px;
 }
 .ext-pane .dim { color: #54575d; font-size: 12px; margin: 0; }
+
+/* ---- 检查点与回滚面板 ---- */
+.ckpt-hint { color: var(--secondary, #54575d); font-size: 12.5px; line-height: 1.55; margin: 4px 0 10px; }
+.ckpt-empty { color: var(--secondary, #54575d); font-size: 13px; padding: 18px 4px; }
+.ckpt-list { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow: auto; padding-right: 4px; }
+.ckpt-row { border: 1px solid var(--separator, rgba(0,0,0,0.1)); border-radius: 10px; padding: 10px 12px; }
+.ckpt-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ckpt-head .ic { color: var(--secondary, #54575d); flex: none; }
+.ckpt-head b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ckpt-head small { margin-left: auto; flex: none; color: var(--secondary, #54575d); font-size: 11.5px; }
+.ckpt-files { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 7px; }
+.ckpt-files code {
+  font-size: 11.5px; color: #3d4046; background: rgba(0, 0, 0, 0.05);
+  padding: 2px 6px; border-radius: 6px; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ckpt-files code.skip { color: #8a5a00; background: rgba(255, 187, 0, 0.14); }
+.ckpt-more { font-size: 11.5px; color: var(--secondary, #54575d); align-self: center; }
+.ckpt-shell { margin-top: 7px; font-size: 11.5px; color: #8a5a00; background: rgba(255, 187, 0, 0.1); border-radius: 6px; padding: 4px 8px; word-break: break-all; }
+.ckpt-row .actions { margin-top: 8px; display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.ckpt-warn { color: var(--danger, #c62b2b); font-size: 12px; margin-right: auto; }
+button.primary.danger { background: var(--danger, #ff3b30); }
+button.primary.danger:active { filter: brightness(0.9); }
+button:disabled { opacity: 0.55; cursor: default; }

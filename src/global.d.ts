@@ -108,6 +108,10 @@ export type SessionInfo = { path: string; name: string; mtime: number };
 
 export type BackgroundInfo = { id: string; name: string };
 
+export type CheckpointFile = { rel: string; skip: string | null };
+export type CheckpointTurn = { id: string; ts: number; label: string; files: CheckpointFile[]; shell: string[] };
+export type RollbackResult = { restored: string[]; deleted: string[]; skipped: string[]; warnings: string[]; remaining: number };
+
 declare global {
   interface Window {
     pi: {
@@ -162,6 +166,8 @@ declare global {
       forkMessages: (id: string) => Promise<Array<{ entryId: string; text: string }>>;
       command: (id: string, name: string, payload?: Record<string, unknown>) => Promise<CommandResult>;
       replyUi: (id: string, requestId: string, body: Record<string, unknown>) => Promise<boolean>;
+      ckptList: (id: string) => Promise<{ turns: CheckpointTurn[]; error?: string }>;
+      ckptRollback: (id: string, turnId: string) => Promise<RollbackResult>;
       providers: () => Promise<ProviderConfig[]>;
       saveProvider: (provider: unknown) => Promise<ProviderConfig[]>;
       deleteProvider: (id: string) => Promise<ProviderConfig[]>;

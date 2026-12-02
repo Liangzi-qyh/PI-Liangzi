@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { BackgroundInfo, BuiltinCommand, CommandResult, ContextUsageInfo, ExtCatalogItem, GithubState, ModelChoice, ProviderConfig, SessionInfo, SessionStatsInfo, UiRequest, Workspace } from "./global";
+import type { BackgroundInfo, BuiltinCommand, CheckpointTurn, CommandResult, ContextUsageInfo, ExtCatalogItem, GithubState, ModelChoice, ProviderConfig, SessionInfo, SessionStatsInfo, UiRequest, Workspace } from "./global";
 import { actionLabel, applyEvent, historyToChat, toolKind, type ChatMessage, type ToolCard } from "./messages";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
@@ -234,6 +234,10 @@ export function App() {
   const [sessionSheet, setSessionSheet] = useState(false);
   const [sessionList, setSessionList] = useState<SessionInfo[]>([]);
   const [sessionTarget, setSessionTarget] = useState("");
+  const [ckptSheetId, setCkptSheetId] = useState("");
+  const [ckptTurns, setCkptTurns] = useState<CheckpointTurn[]>([]);
+  const [ckptConfirm, setCkptConfirm] = useState("");
+  const [ckptBusy, setCkptBusy] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [onboardStep, setOnboardStep] = useState<0 | 1 | 2 | 3>(0);
   const [ghAction, setGhAction] = useState<"" | "issue" | "push">("");
@@ -745,6 +749,41 @@ export function App() {
     }
   }
 
+  async function openCheckpoints(workspaceId = activeId) {
+    const id = workspaceId || activeId;
+    if (!id) return;
+    setCkptConfirm("");
+    setCkptSheetId(id);
+    try {
+      const data = await window.pi.ckptList(id);
+      setCkptTurns(data.turns || []);
+      if (data.error) setNotice(`检查点读取失败：${data.error}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function rollbackCheckpoint(turnId: string) {
+    if (!ckptSheetId || ckptBusy) return;
+    setCkptBusy(true);
+    try {
+      const result = await window.pi.ckptRollback(ckptSheetId, turnId);
+      const parts = [
+        result.restored.length ? `恢复 ${result.restored.length} 个文件` : "",
+        result.deleted.length ? `删除 ${result.deleted.length} 个新文件` : "",
+        result.skipped.length ? `跳过 ${result.skipped.length} 个无法恢复的文件` : "",
+      ].filter(Boolean);
+      setNotice(`已回滚${parts.length ? "：" + parts.join("，") : "（工作区已是所选状态）"}${result.warnings.length ? `。注意：${result.warnings[0]}` : ""}`);
+      setCkptConfirm("");
+      const data = await window.pi.ckptList(ckptSheetId);
+      setCkptTurns(data.turns || []);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCkptBusy(false);
+    }
+  }
+
   async function forkFromUser(userIndex: number, text: string) {
     if (!active) return;
     try {
@@ -1003,6 +1042,7 @@ export function App() {
       items: [
         { label: "打开文件夹…", shortcut: "Ctrl+O", action: () => { void openFolder(); } },
         { label: "历史会话…", disabled: !active, action: () => { void openSessions(); } },
+        { label: "检查点与回滚…", disabled: !active, action: () => { void openCheckpoints(); } },
         { separator: true, label: "" },
         { label: "导出当前对话…", disabled: !active, action: () => { void runCommand("export", {}); } },
         { label: "保存文件", shortcut: "Ctrl+S", disabled: !active, action: () => { void saveFile(); } },
@@ -1032,6 +1072,7 @@ export function App() {
       items: [
         { label: "新会话", disabled: !active, action: () => { void runCommand("new", {}); } },
         { label: "历史会话…", disabled: !active, action: () => { void openSessions(); } },
+        { label: "检查点与回滚…", disabled: !active, action: () => { void openCheckpoints(); } },
         { separator: true, label: "" },
         { label: "压缩上下文", disabled: !active, action: () => { void runCommand("compact", {}); } },
         { label: "会话信息", disabled: !active, action: () => { void runCommand("session", {}); } },
@@ -1166,6 +1207,7 @@ export function App() {
                     items: [
                       { label: "在资源管理器中显示", action: () => { void window.pi.reveal(workspace.id); } },
                       { label: "历史会话", action: () => { void openSessions(workspace.id); } },
+                      { label: "检查点与回滚", action: () => { void openCheckpoints(workspace.id); } },
                       { separator: true },
                       { label: "关闭工作区", danger: true, action: () => { void window.pi.closeWorkspace(workspace.id); } },
                     ],
@@ -1895,7 +1937,7 @@ export function App() {
             {settingsTab === "about" ? (
               <div className="about-block">
                 <div className="welcome-icon"><Icon name="terminal" size={26} /></div>
-                <h3>PI-Liangzi <small>v0.4.1</small></h3>
+                <h3>PI-Liangzi <small>v0.4.2</small></h3>
                 <p>Pi 的桌面工作区。每个文件夹单独对话，模型来自同一份配置。</p>
                 <p className="dim">
                   反馈与源码：
@@ -1917,11 +1959,16 @@ export function App() {
             <h2>{dialog.request.title || "需要你确认"}</h2>
             {dialog.request.message ? <p>{dialog.request.message}</p> : null}
             {dialog.request.method === "select" ? (
-              <div className="menu">
-                {(dialog.request.options || []).map((option) => (
-                  <button key={option} onClick={() => replyDialog({ value: option })}>{option}</button>
-                ))}
-              </div>
+              <>
+                <div className="menu">
+                  {(dialog.request.options || []).map((option) => (
+                    <button key={option} onClick={() => replyDialog({ value: option })}>{option}</button>
+                  ))}
+                </div>
+                <div className="actions">
+                  <button onClick={() => replyDialog({ cancelled: true })}>取消（拒绝此操作）</button>
+                </div>
+              </>
             ) : null}
             {dialog.request.method === "confirm" ? (
               <div className="actions">
@@ -2077,6 +2124,56 @@ export function App() {
             )}
             <div className="actions">
               <button onClick={() => setSessionSheet(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {ckptSheetId ? (
+        <div className="overlay" onMouseDown={() => setCkptSheetId("")}>
+          <div className="sheet" onMouseDown={(event) => event.stopPropagation()}>
+            <h2>检查点与回滚</h2>
+            <p className="ckpt-hint">AI 每轮修改的文件都会自动记录改前内容（保留最近 20 轮）。回滚到某轮 = 撤销该轮之后的所有文件修改；终端命令造成的改动无法自动恢复，会以警告形式列出。</p>
+            {ckptTurns.length === 0 ? (
+              <p className="ckpt-empty">还没有检查点。让 AI 修改一次文件后，这里就会出现记录。</p>
+            ) : (
+              <div className="ckpt-list">
+                {ckptTurns.map((turn) => (
+                  <div key={turn.id} className="ckpt-row">
+                    <div className="ckpt-head">
+                      <Icon name="history" size={14} />
+                      <b title={turn.label}>{turn.label || "自动运行"}</b>
+                      <small>{new Date(turn.ts).toLocaleString("zh-CN")}</small>
+                    </div>
+                    {turn.files.length ? (
+                      <div className="ckpt-files">
+                        {turn.files.slice(0, 4).map((file) => (
+                          <code key={file.rel} className={file.skip ? "skip" : ""} title={file.skip ? "内容过大或为二进制，未记录，无法恢复" : file.rel}>
+                            {file.rel}{file.skip ? "（未记录）" : ""}
+                          </code>
+                        ))}
+                        {turn.files.length > 4 ? <span className="ckpt-more">+{turn.files.length - 4} 个文件</span> : null}
+                      </div>
+                    ) : null}
+                    {turn.shell.length ? (
+                      <div className="ckpt-shell">⚡ 终端改动（无法自动恢复）：{turn.shell.join("、")}</div>
+                    ) : null}
+                    {ckptConfirm === turn.id ? (
+                      <div className="actions">
+                        <span className="ckpt-warn">回滚将撤销此轮之后的所有文件修改，确定？</span>
+                        <button onClick={() => setCkptConfirm("")}>再想想</button>
+                        <button className="primary danger" disabled={ckptBusy} onClick={() => { void rollbackCheckpoint(turn.id); }}>{ckptBusy ? "回滚中…" : "确认回滚"}</button>
+                      </div>
+                    ) : (
+                      <div className="actions">
+                        <button onClick={() => setCkptConfirm(turn.id)}>回滚到这里</button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="actions">
+              <button onClick={() => setCkptSheetId("")}>关闭</button>
             </div>
           </div>
         </div>

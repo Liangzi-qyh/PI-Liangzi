@@ -141,6 +141,19 @@ const paths: Record<string, ReactNode> = {
       <path d="M18 9a9 9 0 0 1-9 9" />
     </>
   ),
+  history: (
+    <>
+      <path d="M3.5 12a8.5 8.5 0 1 1 2.5 6" />
+      <path d="M3.5 12V7M3.5 12H8" />
+      <path d="M12 8v4.5l3 1.8" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 3 4.5 5.8v5.4c0 4.4 3.2 7.6 7.5 9.3 4.3-1.7 7.5-4.9 7.5-9.3V5.8L12 3Z" />
+      <path d="m9 11.6 2.2 2.2L15.4 9.6" />
+    </>
+  ),
   refresh: (
     <>
       <path d="M21 12a9 9 0 1 1-2.64-6.36" />

@@ -8,6 +8,26 @@ import { listFiles, readWorkspaceFile, workspaceFilePath, writeWorkspaceFile } f
 import { gitChanges, gitDiff, commitAndPush } from "./git.js";
 import { deleteProvider, importModels, agentDir, maskProviders, readJson, saveProvider, testProvider, writeJson, desktopDir } from "./models.js";
 import { githubState, setCredentials, startLogin, cancelLogin, logout as githubLogout, repoFromRemote, createIssue } from "./github.js";
+import { listTurns, rollbackTo, storeDirFor } from "../pi-extensions/liangzi-guard/lib.js";
+
+// ---------- liangzi-guard 扩展：检查点 + 权限审批 ----------
+// 应用自带扩展同步到 ~/.pi/agent/extensions/liangzi-guard/（pi 自动发现，更新后自动生效）
+const guardSrc = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "pi-extensions", "liangzi-guard");
+const guardDst = path.join(agentDir, "extensions", "liangzi-guard");
+
+function syncGuardExtension() {
+  try {
+    for (const name of ["lib.js", "index.js"]) {
+      const from = path.join(guardSrc, name);
+      const to = path.join(guardDst, name);
+      mkdirSync(path.dirname(to), { recursive: true });
+      if (existsSync(to) && readFileSync(to, "utf8") === readFileSync(from, "utf8")) continue;
+      copyFileSync(from, to);
+    }
+  } catch (error) {
+    console.error("[guard] 扩展同步失败:", error.message);
+  }
+}
 
 // ---------- 背景管理系统：用户自定义背景存 ~/.pi/desktop/backgrounds ----------
 const bgDir = path.join(desktopDir, "backgrounds");
@@ -440,6 +460,28 @@ function registerIpc() {
     for (const workspace of host.snapshot().workspaces) host.markReload(workspace.id);
     return providers;
   });
+  // 检查点：列表（去内容）与回滚
+  ipcMain.handle("ckpt:list", (_event, id) => {
+    try {
+      const cwd = host.cwdOf(id);
+      const turns = listTurns(storeDirFor(cwd));
+      return {
+        turns: turns.map((turn) => ({
+          id: turn.id,
+          ts: turn.ts,
+          label: turn.label,
+          files: (turn.files || []).map((file) => ({ rel: file.rel, skip: file.skip || null })),
+          shell: (turn.shell || []).map((file) => file.rel),
+        })).reverse(),
+      };
+    } catch (error) {
+      return { turns: [], error: String(error?.message || error) };
+    }
+  });
+  ipcMain.handle("ckpt:rollback", (_event, { id, turnId }) => {
+    const cwd = host.cwdOf(id);
+    return rollbackTo(storeDirFor(cwd), turnId);
+  });
   ipcMain.handle("settings:test", (_event, id) => testProvider(id));
   ipcMain.handle("settings:import", async () => {
     const picked = await dialog.showOpenDialog(win, {
@@ -467,6 +509,7 @@ app.whenReady().then(async () => {
     },
   });
   registerIpc();
+  syncGuardExtension();
   createWindow();
   setupAutoUpdate();
   await host.restore();

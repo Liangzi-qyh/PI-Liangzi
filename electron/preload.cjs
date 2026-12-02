@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld("pi", {
   reload: (id) => ipcRenderer.invoke("workspace:reload", id),
   command: (id, name, payload) => ipcRenderer.invoke("workspace:command", { id, name, payload }),
   replyUi: (id, requestId, body) => ipcRenderer.invoke("ui:reply", { id, requestId, body }),
+  ckptList: (id) => ipcRenderer.invoke("ckpt:list", id),
+  ckptRollback: (id, turnId) => ipcRenderer.invoke("ckpt:rollback", { id, turnId }),
   providers: () => ipcRenderer.invoke("settings:providers"),
   saveProvider: (provider) => ipcRenderer.invoke("settings:saveProvider", provider),
   deleteProvider: (id) => ipcRenderer.invoke("settings:deleteProvider", id),
