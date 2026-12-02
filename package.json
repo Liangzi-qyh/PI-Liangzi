@@ -23,6 +23,7 @@
     "files": [
       "electron/**/*",
       "shared/**/*",
+      "pi-extensions/**/*",
       "dist/**/*",
       "package.json"
     ],
