@@ -251,6 +251,27 @@ function registerIpc() {
   ipcMain.handle("github:repo", (_event, { id }) => repoFromRemote(host.cwdOf(id)));
   ipcMain.handle("github:issue", (_event, { id, title, body }) => createIssue(host.cwdOf(id), String(title || ""), String(body || "")));
   ipcMain.handle("workspace:git-push", (_event, { id, message }) => commitAndPush(host.cwdOf(id), String(message || "update")));
+  ipcMain.handle("app:update-check", async () => {
+    if (!app.isPackaged) return { status: "dev", message: "开发模式不支持检查更新，请使用 npm run dist 打包后验证" };
+    try {
+      const result = await autoUpdater.checkForUpdates();
+      const version = result?.updateInfo?.version;
+      if (version && version !== app.getVersion()) return { status: "available", version };
+      return { status: "latest", version: app.getVersion() };
+    } catch (error) {
+      return { status: "error", message: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle("app:zoom", (_event, { delta }) => {
+    if (!win || win.isDestroyed()) return false;
+    if (delta === 0) {
+      win.webContents.setZoomLevel(0);
+      return true;
+    }
+    const next = Math.max(-4, Math.min(4, win.webContents.getZoomLevel() + delta));
+    win.webContents.setZoomLevel(next);
+    return true;
+  });
   ipcMain.handle("bg:list", () => listCustomBackgrounds());
   ipcMain.handle("bg:add", async () => {
     const result = await dialog.showOpenDialog(win, {

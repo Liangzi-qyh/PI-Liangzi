@@ -512,6 +512,18 @@ export function App() {
         event.preventDefault();
         setMenu("");
         openFolder();
+      } else if ((event.ctrlKey || event.metaKey) && event.key === ",") {
+        event.preventDefault();
+        void openSettings();
+      } else if ((event.ctrlKey || event.metaKey) && (event.key === "=" || event.key === "+")) {
+        event.preventDefault();
+        void window.pi.appZoom(0.5);
+      } else if ((event.ctrlKey || event.metaKey) && event.key === "-") {
+        event.preventDefault();
+        void window.pi.appZoom(-0.5);
+      } else if ((event.ctrlKey || event.metaKey) && event.key === "0") {
+        event.preventDefault();
+        void window.pi.appZoom(0);
       } else if (event.key === "Escape") {
         if (palette || pending || hotkeys || menu) {
           setPalette(false);
@@ -907,14 +919,31 @@ export function App() {
     window.addEventListener("mouseup", up);
   }
 
+  async function checkUpdates() {
+    setNotice("正在检查更新…");
+    try {
+      const res = await window.pi.updateCheck();
+      if (res.status === "available") setNotice(`发现新版本 v${res.version}，点击系统通知下载，完成后点击安装`);
+      else if (res.status === "latest") setNotice(`已是最新版本（v${res.version ?? ""}）`);
+      else if (res.status === "dev") setNotice(res.message || "开发模式不支持检查更新");
+      else setNotice(`检查失败：${res.message || "未知错误"}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   const menus: Array<{ id: string; label: string; items: Array<{ label: string; shortcut?: string; disabled?: boolean; separator?: boolean; action?: () => void }> }> = [
     {
       id: "file",
       label: "文件",
       items: [
-        { label: "打开文件夹", shortcut: "Ctrl+O", action: () => { void openFolder(); } },
-        { label: "关闭工作区", disabled: !active, action: () => { if (active) void window.pi.closeWorkspace(active.id); } },
+        { label: "打开文件夹…", shortcut: "Ctrl+O", action: () => { void openFolder(); } },
+        { label: "历史会话…", disabled: !active, action: () => { void openSessions(); } },
         { separator: true, label: "" },
+        { label: "导出当前对话…", disabled: !active, action: () => { void runCommand("export", {}); } },
+        { label: "保存文件", shortcut: "Ctrl+S", disabled: !active, action: () => { void saveFile(); } },
+        { separator: true, label: "" },
+        { label: "设置…", shortcut: "Ctrl+,", action: () => { void openSettings(); } },
         { label: "退出", action: () => { void window.pi.windowClose(); } },
       ],
     },
@@ -934,21 +963,40 @@ export function App() {
       ],
     },
     {
-      id: "view",
-      label: "视图",
+      id: "session",
+      label: "会话",
       items: [
-        ...(active?.availableModels.length ? active.availableModels.map((model) => ({
-          label: `${model.provider === active.provider && model.id === active.modelId ? "✓ " : ""}${model.name}`,
-          action: () => { void changeModel(modelValue(model)); },
-        })) : [{ label: "配置模型", action: () => { void openSettings(); } }]),
+        { label: "新会话", disabled: !active, action: () => { void runCommand("new", {}); } },
+        { label: "历史会话…", disabled: !active, action: () => { void openSessions(); } },
         { separator: true, label: "" },
+        { label: "压缩上下文", disabled: !active, action: () => { void runCommand("compact", {}); } },
+        { label: "会话信息", disabled: !active, action: () => { void runCommand("session", {}); } },
+        { separator: true, label: "" },
+        ...(active?.availableModels.length ? [
+          ...(active.availableModels.map((model) => ({
+            label: `${model.provider === active.provider && model.id === active.modelId ? "✓ " : ""}${model.name}`,
+            action: () => { void changeModel(modelValue(model)); },
+          }))),
+          { separator: true, label: "" },
+        ] : [{ label: "配置模型…", action: () => { void openSettings(); } }, { separator: true, label: "" }]),
         ...((active?.thinkingLevels || []).map((level) => ({
-          label: `${active?.thinking === level ? "✓ " : ""}${thinkingLabel[level] || level}`,
+          label: `${active?.thinking === level ? "✓ " : ""}思考：${thinkingLabel[level] || level}`,
           action: () => { void changeThinking(level); },
         }))),
         { separator: true, label: "" },
         { label: "重新连接", disabled: !active, action: () => { void runCommand("reload", {}); } },
-        { label: "模型配置", action: () => { void openSettings(); } },
+        { label: "模型配置…", action: () => { void openSettings(); } },
+      ],
+    },
+    {
+      id: "view",
+      label: "视图",
+      items: [
+        { label: "放大", shortcut: "Ctrl+=", action: () => { void window.pi.appZoom(0.5); } },
+        { label: "缩小", shortcut: "Ctrl+-", action: () => { void window.pi.appZoom(-0.5); } },
+        { label: "重置缩放", shortcut: "Ctrl+0", action: () => { void window.pi.appZoom(0); } },
+        { separator: true, label: "" },
+        { label: "管理背景…", action: () => { openBgSheet(); } },
       ],
     },
     {
@@ -966,6 +1014,21 @@ export function App() {
       ],
     },
     {
+      id: "account",
+      label: "账号",
+      items: github?.loggedIn && github.user ? [
+        { label: `${github.user.name}（@${github.user.login}）`, disabled: true },
+        { separator: true, label: "" },
+        { label: "打开仓库主页", disabled: !active, action: () => { void openRepoHome(); } },
+        { label: "创建 Issue…", disabled: !active, action: () => { setGhIssueTitle(""); setGhIssueBody(""); setGhAction("issue"); } },
+        { label: "提交并推送全部更改…", disabled: !active, action: () => { setGhCommitMsg(""); setGhAction("push"); } },
+        { separator: true, label: "" },
+        { label: "退出登录", action: () => { void window.pi.githubLogout().then(setGithub); } },
+      ] : [
+        { label: github ? "登录 GitHub" : "加载中…", disabled: !github, action: () => { void ghLogin(); } },
+      ],
+    },
+    {
       id: "bg",
       label: "背景",
       items: [],
@@ -974,7 +1037,10 @@ export function App() {
       id: "help",
       label: "帮助",
       items: [
+        { label: "检查更新…", action: () => { void checkUpdates(); } },
+        { separator: true, label: "" },
         { label: "快捷键", action: () => setHotkeys(true) },
+        { label: "反馈问题", action: () => { void window.pi.openUrl("https://github.com/Liangzi-qyh/PI-Liangzi/issues"); } },
         { label: "关于 PI-Liangzi", action: () => setResult({ title: "关于 PI-Liangzi", body: "PI-Liangzi 是 Pi 的桌面工作区。每个文件夹单独对话，模型来自同一份配置。" }) },
       ],
     },
@@ -1913,6 +1979,9 @@ export function App() {
             <p>Enter 发送。生成中则作为插话</p>
             <p>Shift+Enter 换行</p>
             <p>输入框为空时按 / 打开命令</p>
+            <p>Ctrl+O 打开文件夹 · Ctrl+S 保存文件</p>
+            <p>Ctrl+, 打开设置</p>
+            <p>Ctrl+= / Ctrl+- / Ctrl+0 缩放界面</p>
             <button onClick={() => setHotkeys(false)}>关闭</button>
           </div>
         </div>

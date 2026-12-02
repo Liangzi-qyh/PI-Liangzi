@@ -143,6 +143,8 @@ declare global {
       bgAdd: () => Promise<Array<{ id: string; name: string }>>;
       bgData: (id: string) => Promise<string>;
       bgDelete: (id: string) => Promise<boolean>;
+      updateCheck: () => Promise<{ status: "available" | "latest" | "error" | "dev"; version?: string; message?: string }>;
+      appZoom: (delta: number) => Promise<boolean>;
       onFocusWorkspace: (callback: (payload: { id: string }) => void) => () => void;
       forkMessages: (id: string) => Promise<Array<{ entryId: string; text: string }>>;
       command: (id: string, name: string, payload?: Record<string, unknown>) => Promise<CommandResult>;

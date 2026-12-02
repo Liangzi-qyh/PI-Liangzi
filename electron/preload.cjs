@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld("pi", {
   bgAdd: () => ipcRenderer.invoke("bg:add"),
   bgData: (id) => ipcRenderer.invoke("bg:data", { id }),
   bgDelete: (id) => ipcRenderer.invoke("bg:delete", { id }),
+  updateCheck: () => ipcRenderer.invoke("app:update-check"),
+  appZoom: (delta) => ipcRenderer.invoke("app:zoom", { delta }),
   onFocusWorkspace: (callback) => listen("ui:focus-workspace", callback),
   forkMessages: (id) => ipcRenderer.invoke("workspace:forkMessages", id),
   reload: (id) => ipcRenderer.invoke("workspace:reload", id),
