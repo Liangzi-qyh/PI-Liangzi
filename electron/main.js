@@ -9,6 +9,7 @@ import { gitChanges, gitDiff, commitAndPush } from "./git.js";
 import { deleteProvider, importModels, agentDir, maskProviders, readJson, saveProvider, testProvider, writeJson, desktopDir } from "./models.js";
 import { githubState, setCredentials, startLogin, cancelLogin, logout as githubLogout, repoFromRemote, createIssue } from "./github.js";
 import { listTurns, rollbackTo, storeDirFor } from "../pi-extensions/liangzi-guard/lib.js";
+import { findNode } from "./pi-process.js";
 
 // ---------- liangzi-guard 扩展：检查点 + 权限审批 ----------
 // 应用自带扩展同步到 ~/.pi/agent/extensions/liangzi-guard/（pi 自动发现，更新后自动生效）
@@ -342,9 +343,13 @@ function registerIpc() {
     return new Promise((resolve) => {
       let out = "";
       let child;
+      // pi CLI 需要 Node 22+（如 fs.globSync）；Electron 内置 Node 20 会加载即崩，
+      // 因此与工作区 pi 进程一致：优先系统 node，找不到才回退 Electron（此时功能不可用的风险由回退提示承担）
+      const nodePath = findNode();
+      const useSystemNode = nodePath !== process.execPath;
       try {
-        child = spawn(process.execPath, [piCliPath, ...args], {
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        child = spawn(nodePath, [piCliPath, ...args], {
+          env: useSystemNode ? process.env : { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"],
         });
@@ -364,7 +369,7 @@ function registerIpc() {
       });
       child.on("error", (error) => {
         clearTimeout(timer);
-        resolve({ ok: false, error: error.message });
+        resolve({ ok: false, error: /ENOENT/i.test(error.message) ? "未检测到系统 Node.js，请安装 Node.js 22+ 后重试" : error.message });
       });
     });
   }
