@@ -168,6 +168,7 @@ declare global {
       replyUi: (id: string, requestId: string, body: Record<string, unknown>) => Promise<boolean>;
       ckptList: (id: string) => Promise<{ turns: CheckpointTurn[]; error?: string }>;
       ckptRollback: (id: string, turnId: string) => Promise<RollbackResult>;
+      historyClean: () => Promise<{ ok: boolean; removed: number; kept: number; freedMB: number }>;
       providers: () => Promise<ProviderConfig[]>;
       saveProvider: (provider: unknown) => Promise<ProviderConfig[]>;
       deleteProvider: (id: string) => Promise<ProviderConfig[]>;

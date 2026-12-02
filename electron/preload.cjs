@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld("pi", {
   replyUi: (id, requestId, body) => ipcRenderer.invoke("ui:reply", { id, requestId, body }),
   ckptList: (id) => ipcRenderer.invoke("ckpt:list", id),
   ckptRollback: (id, turnId) => ipcRenderer.invoke("ckpt:rollback", { id, turnId }),
+  historyClean: () => ipcRenderer.invoke("history:clean"),
   providers: () => ipcRenderer.invoke("settings:providers"),
   saveProvider: (provider) => ipcRenderer.invoke("settings:saveProvider", provider),
   deleteProvider: (id) => ipcRenderer.invoke("settings:deleteProvider", id),

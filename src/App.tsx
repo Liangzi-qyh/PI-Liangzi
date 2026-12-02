@@ -226,6 +226,8 @@ export function App() {
   const [sessionTarget, setSessionTarget] = useState("");
   const [ckptSheetId, setCkptSheetId] = useState("");
   const [ckptTurns, setCkptTurns] = useState<CheckpointTurn[]>([]);
+  const [cleanSheet, setCleanSheet] = useState(false);
+  const [cleanBusy, setCleanBusy] = useState(false);
   const [ckptConfirm, setCkptConfirm] = useState("");
   const [ckptBusy, setCkptBusy] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
@@ -739,6 +741,23 @@ export function App() {
     }
   }
 
+  async function runCleanHistory() {
+    setCleanBusy(true);
+    try {
+      const res = await window.pi.historyClean();
+      if (res.ok) {
+        setNotice(`已清除 ${res.removed} 项历史（保留 ${res.kept} 个活跃会话记录），释放 ${res.freedMB} MB`);
+        setCleanSheet(false);
+      } else {
+        setNotice("清除失败");
+      }
+    } catch (error) {
+      setNotice(`清除失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setCleanBusy(false);
+    }
+  }
+
   async function openCheckpoints(workspaceId = activeId) {
     const id = workspaceId || activeId;
     if (!id) return;
@@ -1036,6 +1055,7 @@ export function App() {
         { separator: true, label: "" },
         { label: "导出当前对话…", disabled: !active, action: () => { void runCommand("export", {}); } },
         { label: "保存文件", shortcut: "Ctrl+S", disabled: !active, action: () => { void saveFile(); } },
+        { label: "清除本地历史…", action: () => { setCleanSheet(true); } },
         { separator: true, label: "" },
         { label: "设置…", shortcut: "Ctrl+,", action: () => { void openSettings(); } },
         { label: "退出", action: () => { void window.pi.windowClose(); } },
@@ -2164,6 +2184,28 @@ export function App() {
             )}
             <div className="actions">
               <button onClick={() => setCkptSheetId("")}>关闭</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {cleanSheet ? (
+        <div className="overlay" onMouseDown={() => setCleanSheet(false)}>
+          <div className="sheet" onMouseDown={(event) => event.stopPropagation()}>
+            <h2>清除本地历史</h2>
+            <p className="ckpt-hint">安全清除，随时可做，无需退出应用：</p>
+            <div className="clean-list">
+              <div className="clean-row remove">
+                <b>将清除</b>
+                <span>其他会话的对话记录（含闪退残留的孤儿会话）、全部检查点快照、插件目录快照缓存</span>
+              </div>
+              <div className="clean-row keep">
+                <b>将保留</b>
+                <span>正在使用的会话记录、工作区列表、模型与 GitHub 登录、背景图片</span>
+              </div>
+            </div>
+            <div className="actions">
+              <button onClick={() => setCleanSheet(false)}>取消</button>
+              <button className="danger-btn" disabled={cleanBusy} onClick={() => { void runCleanHistory(); }}>{cleanBusy ? "清除中…" : "确认清除"}</button>
             </div>
           </div>
         </div>
