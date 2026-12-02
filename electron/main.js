@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, screen, shell } from "electron";
 import path from "node:path";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,22 @@ let win = null;
 let host = null;
 
 let resizeDrag = null;
+
+// 系统通知：窗口失焦时任务状态变化才提醒；点击通知聚焦并切换到对应工作区
+function systemNotify(id, title, body) {
+  try {
+    const notice = new Notification({ title, body });
+    notice.on("click", () => {
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+        win.webContents.send("ui:focus-workspace", { id });
+      }
+    });
+    notice.show();
+  } catch {}
+}
 
 function sendWindowState() {
   if (win && !win.isDestroyed()) win.webContents.send("window:state", { maximized: win.isMaximized() });
@@ -155,6 +171,7 @@ function registerIpc() {
   ipcMain.handle("workspace:abort", (_event, id) => host.abort(id));
   ipcMain.handle("workspace:sessions", (_event, id) => host.sessions(id));
   ipcMain.handle("workspace:forkMessages", (_event, id) => host.forkMessages(id));
+  ipcMain.handle("workspace:stats", (_event, { id }) => host.stats(id));
   ipcMain.handle("workspace:reload", (_event, id) => host.reload(id));
   ipcMain.handle("workspace:command", async (_event, { id, name, payload }) => {
     if (name === "import") {
@@ -198,7 +215,17 @@ function registerIpc() {
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
-  host = new Host(broadcast);
+  host = new Host(broadcast, {
+    onStatusChange: (id, from, to, workspace) => {
+      if (win && !win.isDestroyed() && win.isFocused()) return;
+      const name = workspace.sessionName || workspace.title || "工作区";
+      if (to === "idle" && ["running", "compacting", "retrying"].includes(from)) {
+        systemNotify(id, "任务完成 ✅", `${name} 的回答已生成完毕`);
+      } else if (to === "error") {
+        systemNotify(id, "任务出错 ❌", name);
+      }
+    },
+  });
   registerIpc();
   createWindow();
   await host.restore();

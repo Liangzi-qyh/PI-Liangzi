@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld("pi", {
   filePathForFile: (file) => { try { return webUtils.getPathForFile(file) || ""; } catch { return ""; } },
   abort: (id) => ipcRenderer.invoke("workspace:abort", id),
   sessions: (id) => ipcRenderer.invoke("workspace:sessions", id),
+  sessionStats: (id) => ipcRenderer.invoke("workspace:stats", { id }),
+  onFocusWorkspace: (callback) => listen("ui:focus-workspace", callback),
   forkMessages: (id) => ipcRenderer.invoke("workspace:forkMessages", id),
   reload: (id) => ipcRenderer.invoke("workspace:reload", id),
   command: (id, name, payload) => ipcRenderer.invoke("workspace:command", { id, name, payload }),

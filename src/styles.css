@@ -1143,3 +1143,83 @@ button, .workspace, .file-row, .change-row { transition: background-color 0.12s 
   margin-bottom: 4px;
 }
 .field .attach:hover { background: rgba(255, 255, 255, 0.5); color: #1d1d1f; }
+
+/* ---------- 用量统计（上下文水位 / token / 花费） ---------- */
+.composer-meta .usage-group {
+  margin-right: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ctx-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  cursor: default;
+}
+.ctx-bar {
+  width: 64px;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+  display: block;
+}
+.ctx-bar b {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #34c759, #30d158);
+  transition: width 0.4s ease;
+}
+.ctx-meter.warm .ctx-bar b { background: linear-gradient(90deg, #ff9f0a, #ffd60a); }
+.ctx-meter.hot .ctx-bar b { background: linear-gradient(90deg, #ff453a, #ff9f0a); }
+.ctx-meter.hot { border-color: rgba(255, 69, 58, 0.45); }
+.ctx-meter small { font-size: 10px; color: #3e4147; }
+.stats-chip {
+  font-size: 10px;
+  color: #3e4147;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  cursor: default;
+  white-space: nowrap;
+}
+
+/* ---------- 历史会话列表 ---------- */
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin: 6px 0;
+}
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+  min-height: 40px;
+}
+.session-row:hover { background: rgba(0, 0, 0, 0.05); }
+.session-row .ic { color: #4e5157; flex: none; }
+.session-row span { min-width: 0; flex: 1; }
+.session-row b {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1d1d1f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-row small { display: block; font-size: 11px; color: var(--secondary); }

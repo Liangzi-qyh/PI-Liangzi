@@ -67,8 +67,9 @@ function delay(ms) {
 }
 
 export class Host {
-  constructor(send) {
+  constructor(send, hooks = {}) {
     this.send = send;
+    this.hooks = hooks;
     this.workspaces = new Map();
     this.saveTimer = null;
   }
@@ -106,8 +107,12 @@ export class Host {
   patch(id, fields) {
     const workspace = this.workspaces.get(id);
     if (!workspace) return;
+    const prevStatus = workspace.status;
     Object.assign(workspace, fields);
     this.send("pi:workspace", this.publicWorkspace(workspace));
+    if (fields.status && fields.status !== prevStatus) {
+      this.hooks.onStatusChange?.(id, prevStatus, fields.status, workspace);
+    }
     this.scheduleSave();
   }
 
@@ -428,6 +433,12 @@ export class Host {
 
   async forkMessages(id) {
     return this.must(id).client.getForkMessages();
+  }
+
+  async stats(id) {
+    const client = this.must(id).client;
+    const stats = await client.getSessionStats().catch(() => null);
+    return { stats, contextUsage: stats?.contextUsage ?? null };
   }
 
   async reload(id) {

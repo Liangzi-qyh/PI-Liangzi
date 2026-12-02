@@ -84,6 +84,20 @@ export type GithubState = {
   flow: { authUrl: string } | null;
 };
 
+export type SessionStatsInfo = {
+  userMessages?: number;
+  assistantMessages?: number;
+  toolCalls?: number;
+  tokens?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; total?: number };
+  cost?: number;
+};
+
+export type ContextUsageInfo = { tokens: number | null; contextWindow: number; percent: number | null };
+
+export type WorkspaceStats = { stats: SessionStatsInfo | null; contextUsage: ContextUsageInfo | null };
+
+export type SessionInfo = { path: string; name: string; mtime: number };
+
 declare global {
   interface Window {
     pi: {
@@ -116,7 +130,9 @@ declare global {
       follow: (id: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>) => Promise<unknown>;
       filePathForFile: (file: File) => string;
       abort: (id: string) => Promise<string>;
-      sessions: (id: string) => Promise<Array<{ path: string; name: string }>>;
+      sessions: (id: string) => Promise<SessionInfo[]>;
+      sessionStats: (id: string) => Promise<WorkspaceStats>;
+      onFocusWorkspace: (callback: (payload: { id: string }) => void) => () => void;
       forkMessages: (id: string) => Promise<Array<{ entryId: string; text: string }>>;
       command: (id: string, name: string, payload?: Record<string, unknown>) => Promise<CommandResult>;
       replyUi: (id: string, requestId: string, body: Record<string, unknown>) => Promise<boolean>;

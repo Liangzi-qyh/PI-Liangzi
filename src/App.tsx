@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { BuiltinCommand, CommandResult, GithubState, ModelChoice, ProviderConfig, UiRequest, Workspace } from "./global";
+import type { BuiltinCommand, CommandResult, ContextUsageInfo, GithubState, ModelChoice, ProviderConfig, SessionInfo, SessionStatsInfo, UiRequest, Workspace } from "./global";
 import { actionLabel, applyEvent, historyToChat, toolKind, type ChatMessage, type ToolCard } from "./messages";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
@@ -19,6 +19,13 @@ const sourceText: Record<string, string> = {
   prompt: "提示模板",
   skill: "技能",
 };
+
+function fmtTokens(n?: number | null): string {
+  if (n == null) return "-";
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
 
 const apis = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"];
 
@@ -201,6 +208,10 @@ export function App() {
   const [ghBusy, setGhBusy] = useState(false);
   const [attachments, setAttachments] = useState<Record<string, Attachment[]>>({});
   const [dragOver, setDragOver] = useState(false);
+  const [usage, setUsage] = useState<{ stats: SessionStatsInfo | null; contextUsage: ContextUsageInfo | null } | null>(null);
+  const [sessionSheet, setSessionSheet] = useState(false);
+  const [sessionList, setSessionList] = useState<SessionInfo[]>([]);
+  const [sessionTarget, setSessionTarget] = useState("");
   const [formError, setFormError] = useState("");
   const [gitState, setGitState] = useState<{ id: string; repo: boolean; changes: GitChange[] }>({ id: "", repo: false, changes: [] });
   const [pending, setPending] = useState<BuiltinCommand | null>(null);
@@ -285,6 +296,23 @@ export function App() {
     window.pi.githubState().then(setGithub).catch(() => {});
     return window.pi.onGithubState((state) => setGithub(state));
   }, []);
+
+  useEffect(() => window.pi.onFocusWorkspace(({ id }) => setActiveId(id)), []);
+
+  useEffect(() => {
+    if (!activeId) {
+      setUsage(null);
+      return;
+    }
+    let cancelled = false;
+    const load = () => window.pi.sessionStats(activeId).then((data) => { if (!cancelled) setUsage(data); }).catch(() => {});
+    load();
+    const timer = setInterval(load, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeId, busy]);
 
   async function ghLogin() {
     setGhBusy(true);
@@ -540,6 +568,63 @@ export function App() {
       else await window.pi.prompt(active.id, fullText, images);
     } catch (error) {
       setDraft(text);
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function openSessions(workspaceId = activeId) {
+    const id = workspaceId || activeId;
+    if (!id) return;
+    try {
+      setSessionList(await window.pi.sessions(id));
+      setSessionTarget(id);
+      setSessionSheet(true);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function resumeSession(item: SessionInfo) {
+    if (!sessionTarget) return;
+    try {
+      await window.pi.command(sessionTarget, "resume", { path: item.path });
+      setSessionSheet(false);
+      setNotice(`已切换到 ${item.name.replace(/\.jsonl$/, "")}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function forkFromUser(userIndex: number, text: string) {
+    if (!active) return;
+    try {
+      const entries = await window.pi.forkMessages(active.id);
+      const target = entries[userIndex];
+      if (!target) {
+        setNotice("找不到对应的会话条目");
+        return;
+      }
+      await window.pi.command(active.id, "fork", { entryId: target.entryId });
+      setDraft(text);
+      setNotice("已从该消息分叉，输入框已填入原文，可编辑后回车发送");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function regenerateLast() {
+    if (!active) return;
+    try {
+      const entries = await window.pi.forkMessages(active.id);
+      const last = entries.at(-1);
+      if (!last) {
+        setNotice("没有可回退的提问");
+        return;
+      }
+      await window.pi.command(active.id, "fork", { entryId: last.entryId });
+      setDraft(last.text);
+      setNotice("已回到上一条提问，回车即可重新生成");
+    } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
   }
@@ -816,6 +901,7 @@ export function App() {
                     y: event.clientY,
                     items: [
                       { label: "在资源管理器中显示", action: () => { void window.pi.reveal(workspace.id); } },
+                      { label: "历史会话", action: () => { void openSessions(workspace.id); } },
                       { separator: true },
                       { label: "关闭工作区", danger: true, action: () => { void window.pi.closeWorkspace(workspace.id); } },
                     ],
@@ -969,13 +1055,22 @@ export function App() {
                       if (!message.text) return;
                       event.preventDefault();
                       const full = messages.map((item) => item.text).filter(Boolean).join("\n\n");
+                      const items: CtxItem[] = [
+                        { label: message.role === "user" ? "复制这条消息" : "复制这条回复", action: () => { void window.pi.copyText(message.text); setNotice("已复制"); } },
+                        { label: "复制整段对话", action: () => { void window.pi.copyText(full); setNotice("已复制整段对话"); } },
+                      ];
+                      if (message.role === "user") {
+                        items.push({ label: "编辑并重发（放入输入框）", action: () => { setDraft(message.text); setNotice("已放入输入框，编辑后回车发送"); } });
+                        const userIndex = messages.slice(0, index + 1).filter((item) => item.role === "user").length - 1;
+                        items.push({ label: "从此处分叉新会话", action: () => { void forkFromUser(userIndex, message.text); } });
+                      }
+                      if (message.role === "assistant" && index === messages.length - 1) {
+                        items.push({ label: "重新生成（回到上一条提问）", action: () => { void regenerateLast(); } });
+                      }
                       setCtxMenu({
                         x: event.clientX,
                         y: event.clientY,
-                        items: [
-                          { label: "复制这条消息", action: () => { void window.pi.copyText(message.text); setNotice("已复制"); } },
-                          { label: "复制整段对话", action: () => { void window.pi.copyText(full); setNotice("已复制整段对话"); } },
-                        ],
+                        items,
                       });
                     }}
                   >
@@ -1024,6 +1119,25 @@ export function App() {
             >
               <div className="composer">
                 <div className="composer-meta">
+                  <span className="usage-group">
+                    {usage?.contextUsage && usage.contextUsage.percent != null ? (
+                      <span
+                        className={`ctx-meter ${usage.contextUsage.percent > 85 ? "hot" : usage.contextUsage.percent > 65 ? "warm" : ""}`}
+                        title={`上下文约 ${fmtTokens(usage.contextUsage.tokens)} / ${fmtTokens(usage.contextUsage.contextWindow)} tokens${usage.contextUsage.percent > 85 ? "，建议 /compact 压缩" : ""}`}
+                      >
+                        <i className="ctx-bar"><b style={{ width: `${Math.min(100, usage.contextUsage.percent)}%` }} /></i>
+                        <small>{Math.round(usage.contextUsage.percent)}%</small>
+                      </span>
+                    ) : null}
+                    {usage?.stats?.tokens?.total ? (
+                      <span
+                        className="stats-chip"
+                        title={`输入 ${fmtTokens(usage.stats.tokens.input)} · 输出 ${fmtTokens(usage.stats.tokens.output)} · 缓存读 ${fmtTokens(usage.stats.tokens.cacheRead)} · 消息 ${usage.stats.userMessages ?? "-"} 条 / 工具调用 ${usage.stats.toolCalls ?? "-"} 次`}
+                      >
+                        {fmtTokens(usage.stats.tokens.total)} tok{usage.stats.cost ? ` · $${usage.stats.cost.toFixed(2)}` : ""}
+                      </span>
+                    ) : null}
+                  </span>
                   <span>{statusText[active.status] || active.status}</span>
                   {busy ? <button className="link" onClick={() => send("steer")}>现在改口</button> : null}
                   {busy ? <button className="link" onClick={() => send("follow")}>做完再说</button> : null}
@@ -1478,6 +1592,31 @@ export function App() {
                 </div>
               </>
             ) : null}
+          </div>
+        </div>
+      ) : null}
+      {sessionSheet ? (
+        <div className="overlay" onMouseDown={() => setSessionSheet(false)}>
+          <div className="sheet narrow" onMouseDown={(event) => event.stopPropagation()}>
+            <h2>历史会话</h2>
+            {sessionList.length === 0 ? (
+              <p>这个工作区还没有历史会话文件。</p>
+            ) : (
+              <div className="session-list">
+                {sessionList.map((item) => (
+                  <button key={item.path} className="session-row" onClick={() => { void resumeSession(item); }}>
+                    <Icon name="file-text" size={14} />
+                    <span>
+                      <b>{item.name.replace(/\.jsonl$/, "")}</b>
+                      <small>{new Date(item.mtime).toLocaleString("zh-CN")}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="actions">
+              <button onClick={() => setSessionSheet(false)}>关闭</button>
+            </div>
           </div>
         </div>
       ) : null}
