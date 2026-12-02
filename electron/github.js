@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { shell } from "electron";
 import path from "node:path";
@@ -93,6 +94,47 @@ export function logout() {
   delete data.user;
   writeJson(authPath, data);
   return githubState();
+}
+
+export function accessToken() {
+  return store().accessToken || "";
+}
+
+// 从工作区的 git remote origin 解析 GitHub 仓库（owner/repo）
+export function repoFromRemote(cwd) {
+  return new Promise((resolve) => {
+    execFile("git", ["remote", "get-url", "origin"], { cwd, windowsHide: true }, (err, stdout) => {
+      if (err) return resolve(null);
+      const url = String(stdout || "").trim();
+      const match = url.match(/github\.com[/:]([^/]+)\/(.+?)(?:\.git)?\/?$/i);
+      resolve(match ? { owner: match[1], repo: match[2] } : null);
+    });
+  });
+}
+
+export async function createIssue(cwd, title, body) {
+  const token = accessToken();
+  if (!token) return { ok: false, error: "尚未登录 GitHub" };
+  if (!title.trim()) return { ok: false, error: "Issue 标题不能为空" };
+  const info = await repoFromRemote(cwd);
+  if (!info) return { ok: false, error: "当前工作区没有 GitHub 远程仓库（origin）" };
+  try {
+    const res = await fetch(`https://api.github.com/repos/${info.owner}/${info.repo}/issues`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "User-Agent": UA,
+      },
+      body: JSON.stringify({ title: title.trim(), body: body || "" }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.message || `HTTP ${res.status}` };
+    return { ok: true, url: data.html_url, number: data.number };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function page(res, ok, title, detail) {

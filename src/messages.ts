@@ -15,6 +15,7 @@ export type ChatMessage = {
   thinkingStartedAt?: number;
   thinkingMs?: number;
   tools: ToolCard[];
+  images?: Array<{ data: string; mimeType: string }>;
 };
 
 function textOf(message: { content?: unknown } | undefined): string {
@@ -76,7 +77,16 @@ export function historyToChat(messages: Array<{ role?: string; content?: unknown
   const chat: ChatMessage[] = [];
   messages.forEach((message, index) => {
     if (message.role === "user") {
-      chat.push({ key: `h-${index}`, role: "user", text: textOf(message), thinking: "", tools: [] });
+      const images = Array.isArray(message.content)
+        ? message.content
+            .filter((block) => block && typeof block === "object" && (block as { type?: string }).type === "image")
+            .map((block) => {
+              const item = block as { data?: string; mimeType?: string };
+              return { data: String(item.data || ""), mimeType: String(item.mimeType || "image/png") };
+            })
+            .filter((item) => item.data)
+        : undefined;
+      chat.push({ key: `h-${index}`, role: "user", text: textOf(message), thinking: "", tools: [], ...(images?.length ? { images } : {}) });
       return;
     }
     if (message.role === "assistant") {

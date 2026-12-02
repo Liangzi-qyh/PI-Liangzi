@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 function unquote(text) {
   const value = text.trim();
@@ -71,5 +71,28 @@ export function gitDiff(cwd, file) {
       clearTimeout(timer);
       resolve(out);
     });
+  });
+}
+
+// 提交全部更改并推送（依赖本机 git 凭据）
+export function commitAndPush(cwd, message) {
+  return new Promise((resolve) => {
+    const run = (args) => new Promise((done) => {
+      execFile("git", args, { cwd, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (err, stdout, stderr) => {
+        done({ err, out: String(stdout || "") + String(stderr || "") });
+      });
+    });
+    (async () => {
+      const add = await run(["add", "-A"]);
+      if (add.err) return resolve({ ok: false, error: add.out.trim() || "git add 失败" });
+      const commit = await run(["commit", "-m", message || "update"]);
+      const commitOut = commit.out.trim();
+      if (commit.err && !/nothing to commit/.test(commitOut)) {
+        return resolve({ ok: false, error: commitOut || "git commit 失败" });
+      }
+      const push = await run(["push"]);
+      if (push.err) return resolve({ ok: false, error: push.out.trim() || "git push 失败" });
+      resolve({ ok: true, output: [commitOut, push.out.trim()].filter(Boolean).join("\n") || "没有改动，仅推送完成" });
+    })();
   });
 }

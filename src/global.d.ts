@@ -132,6 +132,11 @@ declare global {
       abort: (id: string) => Promise<string>;
       sessions: (id: string) => Promise<SessionInfo[]>;
       sessionStats: (id: string) => Promise<WorkspaceStats>;
+      getUiState: () => Promise<Record<string, unknown>>;
+      setUiState: (patch: Record<string, unknown>) => Promise<Record<string, unknown>>;
+      githubRepo: (id: string) => Promise<{ owner: string; repo: string } | null>;
+      githubIssue: (id: string, title: string, body: string) => Promise<{ ok: boolean; url?: string; number?: number; error?: string }>;
+      gitPush: (id: string, message: string) => Promise<{ ok: boolean; output?: string; error?: string }>;
       onFocusWorkspace: (callback: (payload: { id: string }) => void) => () => void;
       forkMessages: (id: string) => Promise<Array<{ entryId: string; text: string }>>;
       command: (id: string, name: string, payload?: Record<string, unknown>) => Promise<CommandResult>;

@@ -4,13 +4,45 @@
   "version": "0.3.0",
   "type": "module",
   "main": "electron/main.js",
+  "description": "Pi 编码智能体的桌面工作台：多工作区、多模态输入、GitHub 账号体系",
+  "author": "Liangzi-qyh",
   "scripts": {
     "dev": "concurrently -k -n vite,electron \"vite --host 127.0.0.1 --port 5173\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "build": "vite build",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "dist": "npm run build && electron-builder --win --publish never",
+    "dist:release": "npm run build && electron-builder --win --publish always"
+  },
+  "build": {
+    "appId": "com.liangzi.pi-desktop",
+    "productName": "PI-Liangzi",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "dist/**/*",
+      "package.json"
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "Liangzi-qyh",
+      "repo": "PI-Liangzi"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "PI-Liangzi-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.6.1",
+    "electron-updater": "^6.8.11",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
@@ -20,6 +52,7 @@
     "@vitejs/plugin-react": "^5.1.1",
     "concurrently": "^9.2.1",
     "electron": "^33.4.11",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.3",
     "vite": "^7.2.2",
     "wait-on": "^8.0.5"

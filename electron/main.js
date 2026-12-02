@@ -1,16 +1,62 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, screen, shell } from "electron";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Host } from "./host.js";
 import { listFiles, readWorkspaceFile, workspaceFilePath, writeWorkspaceFile } from "./files.js";
-import { gitChanges, gitDiff } from "./git.js";
-import { deleteProvider, importModels, maskProviders, saveProvider, testProvider } from "./models.js";
-import { githubState, setCredentials, startLogin, cancelLogin, logout as githubLogout } from "./github.js";
+import { gitChanges, gitDiff, commitAndPush } from "./git.js";
+import { deleteProvider, importModels, maskProviders, readJson, saveProvider, testProvider, writeJson, desktopDir } from "./models.js";
+import { githubState, setCredentials, startLogin, cancelLogin, logout as githubLogout, repoFromRemote, createIssue } from "./github.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
 let host = null;
+
+const uiStatePath = path.join(desktopDir, "ui.json");
+
+// 渲染层日志落盘，便于诊断
+function logLine(text) {
+  try { appendFileSync(path.join(app.getAppPath(), "renderer.log"), `[${new Date().toISOString()}] ${text}\n`); } catch {}
+}
+
+function loadUiState() {
+  return readJson(uiStatePath, {});
+}
+
+function saveUiState(patch) {
+  const next = { ...loadUiState(), ...patch };
+  writeJson(uiStatePath, next);
+  return next;
+}
+
+// 自动更新：仅打包版生效；发现新版本通知，点击下载，下载完点击安装
+async function setupAutoUpdate() {
+  if (!app.isPackaged) return;
+  let autoUpdater;
+  try {
+    ({ autoUpdater } = await import("electron-updater"));
+  } catch (error) {
+    logLine(`autoupdate init: ${error?.message || error}`);
+    return;
+  }
+  try {
+    autoUpdater.autoDownload = false;
+    autoUpdater.on("update-available", (info) => {
+      const notice = new Notification({ title: "发现新版本", body: `v${info.version} 已发布，点击下载` });
+      notice.on("click", () => { autoUpdater.downloadUpdate().catch(() => {}); });
+      notice.show();
+    });
+    autoUpdater.on("update-downloaded", (info) => {
+      const notice = new Notification({ title: "更新已就绪", body: `v${info.version} 点击退出并安装` });
+      notice.on("click", () => { autoUpdater.quitAndInstall(); });
+      notice.show();
+    });
+    autoUpdater.checkForUpdates().catch((error) => logLine(`autoupdate: ${error?.message || error}`));
+  } catch (error) {
+    logLine(`autoupdate init: ${error?.message || error}`);
+  }
+}
 
 let resizeDrag = null;
 
@@ -35,9 +81,12 @@ function sendWindowState() {
 }
 
 function createWindow() {
+  const saved = typeof loadUiState().bounds === "object" ? loadUiState().bounds : null;
+  const bounds = saved && Number.isFinite(saved.width) && saved.width >= 960 && saved.height >= 640 ? saved : null;
   win = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    width: bounds?.width ?? 1280,
+    height: bounds?.height ?? 820,
+    ...(bounds && Number.isFinite(saved.x) && Number.isFinite(saved.y) ? { x: saved.x, y: saved.y } : {}),
     minWidth: 960,
     minHeight: 640,
     frame: false,
@@ -56,11 +105,6 @@ function createWindow() {
     },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  // 渲染层日志落盘，便于诊断
-  const logPath = path.join(app.getAppPath(), "renderer.log");
-  const logLine = (text) => {
-    try { appendFileSync(logPath, `[${new Date().toISOString()}] ${text}\n`); } catch {}
-  };
   win.webContents.on("console-message", (_event, _level, message, lineNumber, sourceId) => {
     logLine(`[console] ${message} (${sourceId}:${lineNumber})`);
   });
@@ -76,6 +120,11 @@ function createWindow() {
   logLine("window created");
   win.on("maximize", sendWindowState);
   win.on("unmaximize", sendWindowState);
+  win.on("close", () => {
+    try {
+      if (!win.isMaximized() && !win.isFullScreen()) saveUiState({ bounds: win.getBounds() });
+    } catch {}
+  });
   win.webContents.on("before-input-event", (event, input) => {
     if (input.type === "keyDown" && input.key === "F11") event.preventDefault();
   });
@@ -172,6 +221,11 @@ function registerIpc() {
   ipcMain.handle("workspace:sessions", (_event, id) => host.sessions(id));
   ipcMain.handle("workspace:forkMessages", (_event, id) => host.forkMessages(id));
   ipcMain.handle("workspace:stats", (_event, { id }) => host.stats(id));
+  ipcMain.handle("ui-state:get", () => loadUiState());
+  ipcMain.handle("ui-state:set", (_event, patch) => saveUiState(patch || {}));
+  ipcMain.handle("github:repo", (_event, { id }) => repoFromRemote(host.cwdOf(id)));
+  ipcMain.handle("github:issue", (_event, { id, title, body }) => createIssue(host.cwdOf(id), String(title || ""), String(body || "")));
+  ipcMain.handle("workspace:git-push", (_event, { id, message }) => commitAndPush(host.cwdOf(id), String(message || "update")));
   ipcMain.handle("workspace:reload", (_event, id) => host.reload(id));
   ipcMain.handle("workspace:command", async (_event, { id, name, payload }) => {
     if (name === "import") {
@@ -228,6 +282,7 @@ app.whenReady().then(async () => {
   });
   registerIpc();
   createWindow();
+  setupAutoUpdate();
   await host.restore();
 });
 

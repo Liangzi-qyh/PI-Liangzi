@@ -212,6 +212,14 @@ export function App() {
   const [sessionSheet, setSessionSheet] = useState(false);
   const [sessionList, setSessionList] = useState<SessionInfo[]>([]);
   const [sessionTarget, setSessionTarget] = useState("");
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [onboardStep, setOnboardStep] = useState<0 | 1 | 2 | 3>(0);
+  const [ghAction, setGhAction] = useState<"" | "issue" | "push">("");
+  const [ghIssueTitle, setGhIssueTitle] = useState("");
+  const [ghIssueBody, setGhIssueBody] = useState("");
+  const [ghCommitMsg, setGhCommitMsg] = useState("");
+  const [ghActionBusy, setGhActionBusy] = useState(false);
+  const veilLoadedRef = useRef(false);
   const [formError, setFormError] = useState("");
   const [gitState, setGitState] = useState<{ id: string; repo: boolean; changes: GitChange[] }>({ id: "", repo: false, changes: [] });
   const [pending, setPending] = useState<BuiltinCommand | null>(null);
@@ -298,6 +306,62 @@ export function App() {
   }, []);
 
   useEffect(() => window.pi.onFocusWorkspace(({ id }) => setActiveId(id)), []);
+
+  useEffect(() => {
+    window.pi.getUiState().then((state) => {
+      if (typeof state.veil === "number") setBgVeil(state.veil);
+      if (!state.onboarded) setOnboardStep(1);
+    }).catch(() => {}).finally(() => { veilLoadedRef.current = true; });
+  }, []);
+
+  useEffect(() => {
+    if (!veilLoadedRef.current) return;
+    const timer = setTimeout(() => { void window.pi.setUiState({ veil: bgVeil }); }, 300);
+    return () => clearTimeout(timer);
+  }, [bgVeil]);
+
+  function markOnboarded() {
+    void window.pi.setUiState({ onboarded: true });
+    setOnboardStep(0);
+  }
+
+  async function openRepoHome() {
+    if (!active) return;
+    const repo = await window.pi.githubRepo(active.id);
+    if (repo) void window.pi.openUrl(`https://github.com/${repo.owner}/${repo.repo}`);
+    else setNotice("当前工作区没有 GitHub 远程仓库（origin）");
+  }
+
+  async function submitIssue() {
+    if (!active) return;
+    setGhActionBusy(true);
+    try {
+      const result = await window.pi.githubIssue(active.id, ghIssueTitle, ghIssueBody);
+      if (result.ok) {
+        setNotice(`Issue #${result.number} 已创建`);
+        if (result.url) void window.pi.openUrl(result.url);
+        setGhAction("");
+      } else setNotice(result.error || "创建失败");
+    } finally {
+      setGhActionBusy(false);
+    }
+  }
+
+  async function submitPush() {
+    if (!active) return;
+    setGhActionBusy(true);
+    try {
+      const result = await window.pi.gitPush(active.id, ghCommitMsg);
+      if (result.ok) {
+        setNotice("已提交并推送 ✅");
+        setGhAction("");
+      } else {
+        setResult({ title: "git push 失败", body: result.error || "未知错误" });
+      }
+    } finally {
+      setGhActionBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!activeId) {
@@ -555,12 +619,13 @@ export function App() {
     const images = atts.filter((item) => item.image).map((item) => ({ type: "image" as const, data: item.dataUrl.split(",")[1] || "", mimeType: item.mime }));
     const fileNotes = atts.filter((item) => !item.image && item.path).map((item) => `[附件文件：${item.path}]`);
     const fullText = [...fileNotes, trimmed].filter(Boolean).join("\n") || (images.length ? "请查看这些图片。" : "");
-    const shownText = [[...fileNotes, trimmed].filter(Boolean).join("\n"), images.length ? `[图片 ×${images.length}]` : ""].filter(Boolean).join("\n");
+    const shownText = [...fileNotes, trimmed].filter(Boolean).join("\n");
+    const shownImages = images.map((img) => ({ data: img.data, mimeType: img.mimeType }));
     setDraft("");
     setAttachments((current) => ({ ...current, [active.id]: [] }));
     setChats((current) => ({
       ...current,
-      [active.id]: [...(current[active.id] || []), { key: `local-${Date.now()}`, role: "user", text: shownText, thinking: "", tools: [] }],
+      [active.id]: [...(current[active.id] || []), { key: `local-${Date.now()}`, role: "user", text: shownText, thinking: "", tools: [], ...(shownImages.length ? { images: shownImages } : {}) }],
     }));
     try {
       if (kind === "steer") await window.pi.steer(active.id, fullText, images);
@@ -977,6 +1042,23 @@ export function App() {
                 </span>
               ) : null}
               <button onClick={() => { setPalette(true); setQuery(""); setMoreCommands(false); }}><Icon name="command" size={13} /> 命令</button>
+              {github?.loggedIn ? (
+                <button
+                  onClick={(event) => {
+                    if (!active) return;
+                    event.preventDefault();
+                    setCtxMenu({
+                      x: event.clientX,
+                      y: event.clientY + 8,
+                      items: [
+                        { label: "打开仓库主页", action: () => { void openRepoHome(); } },
+                        { label: "创建 Issue", action: () => { setGhIssueTitle(""); setGhIssueBody(""); setGhAction("issue"); } },
+                        { label: "提交并推送全部更改", action: () => { setGhCommitMsg(""); setGhAction("push"); } },
+                      ],
+                    });
+                  }}
+                ><Icon name="github" size={13} /> GitHub</button>
+              ) : null}
             </>
           ) : null}
         </header>
@@ -1085,6 +1167,18 @@ export function App() {
                         <summary>{seconds ? `思考了 ${seconds} 秒` : "查看思考"}</summary>
                         <pre>{message.thinking}</pre>
                       </details>
+                    ) : null}
+                    {message.role === "user" && message.images?.length ? (
+                      <div className="msg-images">
+                        {message.images.map((img, imgIndex) => (
+                          <img
+                            key={imgIndex}
+                            src={`data:${img.mimeType};base64,${img.data}`}
+                            alt=""
+                            onClick={() => setLightbox(`data:${img.mimeType};base64,${img.data}`)}
+                          />
+                        ))}
+                      </div>
                     ) : null}
                     {message.role === "user" && message.text ? (
                       <div className="bubble">{message.text}</div>
@@ -1595,6 +1689,83 @@ export function App() {
           </div>
         </div>
       ) : null}
+      {ghAction ? (
+        <div className="overlay" onMouseDown={() => setGhAction("")}>
+          <div className="sheet narrow" onMouseDown={(event) => event.stopPropagation()}>
+            {ghAction === "issue" ? (
+              <>
+                <h2>创建 Issue</h2>
+                <div className="gh-form">
+                  <input autoFocus placeholder="标题" value={ghIssueTitle} onChange={(event) => setGhIssueTitle(event.target.value)} />
+                  <textarea placeholder="描述（可选，支持 Markdown）" rows={5} value={ghIssueBody} onChange={(event) => setGhIssueBody(event.target.value)} />
+                </div>
+                <div className="actions">
+                  <button onClick={() => setGhAction("")}>取消</button>
+                  <button className="primary" disabled={ghActionBusy || !ghIssueTitle.trim()} onClick={() => { void submitIssue(); }}>创建</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2>提交并推送</h2>
+                <div className="gh-form">
+                  <input autoFocus placeholder="Commit message" value={ghCommitMsg} onChange={(event) => setGhCommitMsg(event.target.value)} />
+                  <p className="settings-note">将执行 git add -A → commit → push（使用本机 git 凭据）。</p>
+                </div>
+                <div className="actions">
+                  <button onClick={() => setGhAction("")}>取消</button>
+                  <button className="primary" disabled={ghActionBusy || !ghCommitMsg.trim()} onClick={() => { void submitPush(); }}>提交并推送</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
+      {onboardStep ? (
+        <div className="overlay">
+          <div className="sheet narrow onboard">
+            <div className="onboard-dots">{[1, 2, 3].map((n) => <i key={n} className={n <= onboardStep ? "on" : ""} />)}</div>
+            {onboardStep === 1 ? (
+              <>
+                <h2>欢迎使用 PI-Liangzi 🍈</h2>
+                <p className="dim">Pi 编码智能体的桌面工作台：每个文件夹一段独立对话，支持截图粘贴多模态识别、历史会话分叉、GitHub 账号与用量统计。</p>
+                <div className="actions">
+                  <button onClick={markOnboarded}>跳过</button>
+                  <button className="primary" onClick={() => setOnboardStep(2)}>下一步</button>
+                </div>
+              </>
+            ) : onboardStep === 2 ? (
+              <>
+                <h2>调节外观</h2>
+                <div className="slider-head"><span>背景白色遮罩</span><b>{bgVeil}%</b></div>
+                <input type="range" min={0} max={100} value={bgVeil} onChange={(event) => setBgVeil(Number(event.target.value))} aria-label="背景白色遮罩透明度" />
+                <div className="slider-scale"><span>全透（只看照片）</span><span>纯白</span></div>
+                <p className="settings-note">后续可在菜单「背景」或设置 → 外观里随时调节，设置会自动记住。</p>
+                <div className="actions">
+                  <button onClick={() => setOnboardStep(2)}>上一步</button>
+                  <button className="primary" onClick={() => setOnboardStep(3)}>下一步</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2>连接你的工作流</h2>
+                <div className="onboard-actions">
+                  <button onClick={openSettings}><Icon name="cpu" size={13} /> 配置模型厂家</button>
+                  {github?.loggedIn && github.user ? (
+                    <span className="onboard-ok"><Icon name="check" size={13} /> GitHub：{github.user.name}</span>
+                  ) : (
+                    <button disabled={ghBusy} onClick={() => { void ghLogin(); }}><Icon name="github" size={13} /> 登录 GitHub</button>
+                  )}
+                  <button onClick={() => { void openFolder(); }}><Icon name="folder-plus" size={13} /> 打开第一个文件夹</button>
+                </div>
+                <div className="actions">
+                  <button onClick={() => setOnboardStep(2)}>上一步</button>
+                  <button className="primary" onClick={markOnboarded}>开始使用</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
       {sessionSheet ? (
         <div className="overlay" onMouseDown={() => setSessionSheet(false)}>
           <div className="sheet narrow" onMouseDown={(event) => event.stopPropagation()}>
@@ -1639,6 +1810,11 @@ export function App() {
             <p>输入框为空时按 / 打开命令</p>
             <button onClick={() => setHotkeys(false)}>关闭</button>
           </div>
+        </div>
+      ) : null}
+      {lightbox ? (
+        <div className="lightbox" onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="" />
         </div>
       ) : null}
       {notice ? <button className="toast" onClick={() => setNotice("")}>{notice}</button> : null}
