@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 function listen(channel, callback) {
   const listener = (_event, payload) => callback(payload);
@@ -31,9 +31,10 @@ contextBridge.exposeInMainWorld("pi", {
   setModel: (id, provider, modelId) => ipcRenderer.invoke("workspace:setModel", { id, provider, modelId }),
   setThinking: (id, level) => ipcRenderer.invoke("workspace:setThinking", { id, level }),
   thinkingLevels: (id) => ipcRenderer.invoke("workspace:thinkingLevels", id),
-  prompt: (id, text) => ipcRenderer.invoke("workspace:prompt", { id, text }),
-  steer: (id, text) => ipcRenderer.invoke("workspace:steer", { id, text }),
-  follow: (id, text) => ipcRenderer.invoke("workspace:follow", { id, text }),
+  prompt: (id, text, images) => ipcRenderer.invoke("workspace:prompt", { id, text, images }),
+  steer: (id, text, images) => ipcRenderer.invoke("workspace:steer", { id, text, images }),
+  follow: (id, text, images) => ipcRenderer.invoke("workspace:follow", { id, text, images }),
+  filePathForFile: (file) => { try { return webUtils.getPathForFile(file) || ""; } catch { return ""; } },
   abort: (id) => ipcRenderer.invoke("workspace:abort", id),
   sessions: (id) => ipcRenderer.invoke("workspace:sessions", id),
   forkMessages: (id) => ipcRenderer.invoke("workspace:forkMessages", id),
@@ -52,4 +53,10 @@ contextBridge.exposeInMainWorld("pi", {
   onDialog: (callback) => listen("pi:dialog", callback),
   onEditor: (callback) => listen("pi:editor", callback),
   onMessages: (callback) => listen("pi:messages", callback),
+  githubState: () => ipcRenderer.invoke("github:state"),
+  githubSaveClient: (credentials) => ipcRenderer.invoke("github:client", credentials),
+  githubLogin: () => ipcRenderer.invoke("github:login"),
+  githubCancel: () => ipcRenderer.invoke("github:cancel"),
+  githubLogout: () => ipcRenderer.invoke("github:logout"),
+  onGithubState: (callback) => listen("github:state", callback),
 });

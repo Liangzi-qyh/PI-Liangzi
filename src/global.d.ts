@@ -75,6 +75,15 @@ export type UiRequest = {
   prefill?: string;
 };
 
+export type GithubUser = { login: string; name: string; avatarUrl: string };
+export type GithubState = {
+  builtIn: boolean;
+  clientIdSet: boolean;
+  loggedIn: boolean;
+  user: GithubUser | null;
+  flow: { authUrl: string } | null;
+};
+
 declare global {
   interface Window {
     pi: {
@@ -102,9 +111,10 @@ declare global {
       setModel: (id: string, provider: string, modelId: string) => Promise<unknown>;
       setThinking: (id: string, level: string) => Promise<unknown>;
       thinkingLevels: (id: string) => Promise<string[]>;
-      prompt: (id: string, text: string) => Promise<unknown>;
-      steer: (id: string, text: string) => Promise<unknown>;
-      follow: (id: string, text: string) => Promise<unknown>;
+      prompt: (id: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>) => Promise<unknown>;
+      steer: (id: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>) => Promise<unknown>;
+      follow: (id: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>) => Promise<unknown>;
+      filePathForFile: (file: File) => string;
       abort: (id: string) => Promise<string>;
       sessions: (id: string) => Promise<Array<{ path: string; name: string }>>;
       forkMessages: (id: string) => Promise<Array<{ entryId: string; text: string }>>;
@@ -122,6 +132,12 @@ declare global {
       onDialog: (callback: (payload: { id: string; request: UiRequest }) => void) => () => void;
       onEditor: (callback: (payload: { id: string; text: string }) => void) => () => void;
       onMessages: (callback: (payload: { id: string; messages: never[] }) => void) => () => void;
+      githubState: () => Promise<GithubState>;
+      githubSaveClient: (credentials: { clientId: string; clientSecret: string }) => Promise<GithubState>;
+      githubLogin: () => Promise<{ ok: boolean; userCode?: string; verificationUri?: string; error?: string }>;
+      githubCancel: () => Promise<GithubState>;
+      githubLogout: () => Promise<GithubState>;
+      onGithubState: (callback: (payload: GithubState) => void) => () => void;
     };
   }
 }

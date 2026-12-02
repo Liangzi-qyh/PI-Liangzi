@@ -52,11 +52,11 @@ async function dispatch(method, params) {
       await client.setThinkingLevel(params.level);
       return true;
     case "prompt":
-      return client.prompt(params.text, undefined, params.behavior);
+      return client.prompt(params.text, params.images, params.behavior);
     case "steer":
-      return client.steer(params.text);
+      return client.steer(params.text, params.images);
     case "followUp":
-      return client.followUp(params.text);
+      return client.followUp(params.text, params.images);
     case "clearQueue":
       return client.clearQueue();
     case "abort":

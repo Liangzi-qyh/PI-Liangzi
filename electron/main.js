@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, shell } from "electron";
 import path from "node:path";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -6,6 +6,7 @@ import { Host } from "./host.js";
 import { listFiles, readWorkspaceFile, workspaceFilePath, writeWorkspaceFile } from "./files.js";
 import { gitChanges, gitDiff } from "./git.js";
 import { deleteProvider, importModels, maskProviders, saveProvider, testProvider } from "./models.js";
+import { githubState, setCredentials, startLogin, cancelLogin, logout as githubLogout } from "./github.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
@@ -59,6 +60,9 @@ function createWindow() {
   logLine("window created");
   win.on("maximize", sendWindowState);
   win.on("unmaximize", sendWindowState);
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.key === "F11") event.preventDefault();
+  });
   if (app.isPackaged) win.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
   else win.loadURL("http://127.0.0.1:5173");
 }
@@ -80,6 +84,11 @@ function registerIpc() {
     return win.isMaximized();
   });
   ipcMain.handle("window:close", () => win?.close());
+  ipcMain.handle("github:state", () => githubState());
+  ipcMain.handle("github:client", (_event, credentials) => setCredentials(credentials));
+  ipcMain.handle("github:login", () => startLogin(broadcast));
+  ipcMain.handle("github:cancel", () => cancelLogin());
+  ipcMain.handle("github:logout", () => githubLogout());
   ipcMain.handle("window:edit", (_event, command) => {
     const contents = win?.webContents;
     if (!contents) return;
@@ -140,9 +149,9 @@ function registerIpc() {
   ipcMain.handle("workspace:setModel", (_event, { id, provider, modelId }) => host.setModel(id, provider, modelId));
   ipcMain.handle("workspace:setThinking", (_event, { id, level }) => host.setThinking(id, level));
   ipcMain.handle("workspace:thinkingLevels", (_event, id) => host.thinkingLevels(id));
-  ipcMain.handle("workspace:prompt", (_event, { id, text }) => host.prompt(id, text));
-  ipcMain.handle("workspace:steer", (_event, { id, text }) => host.steer(id, text));
-  ipcMain.handle("workspace:follow", (_event, { id, text }) => host.follow(id, text));
+  ipcMain.handle("workspace:prompt", (_event, { id, text, images }) => host.prompt(id, text, images));
+  ipcMain.handle("workspace:steer", (_event, { id, text, images }) => host.steer(id, text, images));
+  ipcMain.handle("workspace:follow", (_event, { id, text, images }) => host.follow(id, text, images));
   ipcMain.handle("workspace:abort", (_event, id) => host.abort(id));
   ipcMain.handle("workspace:sessions", (_event, id) => host.sessions(id));
   ipcMain.handle("workspace:forkMessages", (_event, id) => host.forkMessages(id));
@@ -188,6 +197,7 @@ function registerIpc() {
 }
 
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
   host = new Host(broadcast);
   registerIpc();
   createWindow();

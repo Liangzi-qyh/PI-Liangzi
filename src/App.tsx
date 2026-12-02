@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { BuiltinCommand, CommandResult, ModelChoice, ProviderConfig, UiRequest, Workspace } from "./global";
+import type { BuiltinCommand, CommandResult, GithubState, ModelChoice, ProviderConfig, UiRequest, Workspace } from "./global";
 import { actionLabel, applyEvent, historyToChat, toolKind, type ChatMessage, type ToolCard } from "./messages";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
@@ -45,6 +45,7 @@ const starters = ["说明这个项目", "找出可能的错误", "列出接下�
 
 type FileEntry = { name: string; path: string; directory: boolean };
 type GitChange = { path: string; code: string; kind: string };
+type Attachment = { id: string; name: string; mime: string; path: string; dataUrl: string; size: number; image: boolean };
 
 const gitMark: Record<string, string> = {
   modified: "M",
@@ -193,7 +194,13 @@ export function App() {
   fileViewRef.current = fileView;
   const [fileError, setFileError] = useState("");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null);
-  const [settingsTab, setSettingsTab] = useState<"providers" | "appearance" | "about">("providers");
+  const [settingsTab, setSettingsTab] = useState<"providers" | "appearance" | "account" | "about">("providers");
+  const [github, setGithub] = useState<GithubState | null>(null);
+  const [ghClientId, setGhClientId] = useState("");
+  const [ghSecret, setGhSecret] = useState("");
+  const [ghBusy, setGhBusy] = useState(false);
+  const [attachments, setAttachments] = useState<Record<string, Attachment[]>>({});
+  const [dragOver, setDragOver] = useState(false);
   const [formError, setFormError] = useState("");
   const [gitState, setGitState] = useState<{ id: string; repo: boolean; changes: GitChange[] }>({ id: "", repo: false, changes: [] });
   const [pending, setPending] = useState<BuiltinCommand | null>(null);
@@ -206,10 +213,12 @@ export function App() {
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [form, setForm] = useState({ id: "", name: "", api: apis[0], baseUrl: "", apiKey: "", clearApiKey: false, models: [emptyModel()] });
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const active = workspaces.find((workspace) => workspace.id === activeId) || null;
   const draft = drafts[activeId] || "";
+  const activeAttachments = attachments[activeId] || [];
   const busy = active ? ["running", "compacting", "retrying"].includes(active.status) : false;
 
   useEffect(() => {
@@ -268,7 +277,33 @@ export function App() {
     if (node) node.scrollTop = node.scrollHeight;
   }, [chats, activeId]);
 
-  useEffect(() => window.pi.onWindowState(({ maximized: next }) => setMaximized(next)), []);
+  useEffect(() => window.pi.onWindowState(({ maximized: next }) => {
+    setMaximized(next);
+  }), []);
+
+  useEffect(() => {
+    window.pi.githubState().then(setGithub).catch(() => {});
+    return window.pi.onGithubState((state) => setGithub(state));
+  }, []);
+
+  async function ghLogin() {
+    setGhBusy(true);
+    try {
+      const res = await window.pi.githubLogin();
+      if (!res.ok) setNotice(res.error || "登录失败");
+      setGithub(await window.pi.githubState());
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGhBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     if (!activeId) return;
@@ -319,15 +354,17 @@ export function App() {
         setMenu("");
         openFolder();
       } else if (event.key === "Escape") {
-        setPalette(false);
-        setPending(null);
-        setHotkeys(false);
-        setMenu("");
+        if (palette || pending || hotkeys || menu) {
+          setPalette(false);
+          setPending(null);
+          setHotkeys(false);
+          setMenu("");
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [palette, pending, hotkeys, menu]);
 
   const paletteItems = useMemo(() => {
     const dynamic = (active?.commands || []).map((command) => ({
@@ -437,22 +474,70 @@ export function App() {
     }
   }
 
+  function readAsDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error(`无法读取 ${file.name}`));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addFiles(files: FileList | File[]) {
+    if (!activeId) return;
+    const added: Attachment[] = [];
+    for (const file of Array.from(files)) {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const path = window.pi.filePathForFile(file);
+      if (/^image\//i.test(file.type)) {
+        if (file.size > 8 * 1024 * 1024) {
+          setNotice(`「${file.name}」超过 8MB，已跳过`);
+          continue;
+        }
+        try {
+          const dataUrl = await readAsDataUrl(file);
+          added.push({ id, name: file.name || "截图", mime: file.type || "image/png", path, dataUrl, size: file.size, image: true });
+        } catch (error) {
+          setNotice(error instanceof Error ? error.message : String(error));
+        }
+      } else if (path) {
+        added.push({ id, name: file.name, mime: file.type || "application/octet-stream", path, dataUrl: "", size: file.size, image: false });
+      } else {
+        setNotice("非图片文件需要从磁盘拖入或选择（粘贴只支持图片）");
+      }
+    }
+    if (added.length) setAttachments((current) => ({ ...current, [activeId]: [...(current[activeId] || []), ...added] }));
+  }
+
+  function removeAttachment(id: string) {
+    if (!activeId) return;
+    setAttachments((current) => ({ ...current, [activeId]: (current[activeId] || []).filter((item) => item.id !== id) }));
+  }
+
   function setDraft(text: string) {
     if (!activeId) return;
     setDrafts((current) => ({ ...current, [activeId]: text }));
   }
 
   async function send(kind: "prompt" | "steer" | "follow", text = draft) {
-    if (!active || !text.trim()) return;
+    if (!active) return;
+    const atts = attachments[active.id] || [];
+    const trimmed = text.trim();
+    if (!trimmed && !atts.length) return;
+    const images = atts.filter((item) => item.image).map((item) => ({ type: "image" as const, data: item.dataUrl.split(",")[1] || "", mimeType: item.mime }));
+    const fileNotes = atts.filter((item) => !item.image && item.path).map((item) => `[附件文件：${item.path}]`);
+    const fullText = [...fileNotes, trimmed].filter(Boolean).join("\n") || (images.length ? "请查看这些图片。" : "");
+    const shownText = [[...fileNotes, trimmed].filter(Boolean).join("\n"), images.length ? `[图片 ×${images.length}]` : ""].filter(Boolean).join("\n");
     setDraft("");
+    setAttachments((current) => ({ ...current, [active.id]: [] }));
     setChats((current) => ({
       ...current,
-      [active.id]: [...(current[active.id] || []), { key: `local-${Date.now()}`, role: "user", text, thinking: "", tools: [] }],
+      [active.id]: [...(current[active.id] || []), { key: `local-${Date.now()}`, role: "user", text: shownText, thinking: "", tools: [] }],
     }));
     try {
-      if (kind === "steer") await window.pi.steer(active.id, text);
-      else if (kind === "follow") await window.pi.follow(active.id, text);
-      else await window.pi.prompt(active.id, text);
+      if (kind === "steer") await window.pi.steer(active.id, fullText, images);
+      else if (kind === "follow") await window.pi.follow(active.id, fullText, images);
+      else await window.pi.prompt(active.id, fullText, images);
     } catch (error) {
       setDraft(text);
       setNotice(error instanceof Error ? error.message : String(error));
@@ -748,6 +833,33 @@ export function App() {
             );
           })}
         </div>
+        <div className="rail-account">
+          {github && github.loggedIn && github.user ? (
+            <button className="rail-user" onClick={() => { setSettingsTab("account"); setSettings(true); }} title="GitHub 账号">
+              <img src={github.user.avatarUrl} alt="" referrerPolicy="no-referrer" />
+              <span>
+                <b>{github.user.name}</b>
+                <small>@{github.user.login}</small>
+              </span>
+            </button>
+          ) : github && github.flow ? (
+            <div className="rail-user pending" title="等待浏览器授权">
+              <span className="rail-avatar"><Icon name="refresh" size={13} className="spin" /></span>
+              <span>
+                <b>等待授权</b>
+                <small>去浏览器点击同意</small>
+              </span>
+            </div>
+          ) : (
+            <button className="rail-user signin" onClick={() => { setSettingsTab("account"); setSettings(true); }} title="使用 GitHub 登录">
+              <span className="rail-avatar"><Icon name="github" size={14} /></span>
+              <span>
+                <b>登录 GitHub</b>
+                <small>网页授权 · 点一下同意</small>
+              </span>
+            </button>
+          )}
+        </div>
       </aside>
       <main>
         <header>
@@ -900,17 +1012,56 @@ export function App() {
             </div>
             )}
             {active.widget.length ? <pre className="widget">{active.widget.join("\n")}</pre> : null}
-            <div className="composer-wrap">
+            <div
+              className={`composer-wrap${dragOver ? " drag" : ""}`}
+              onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragOver(false);
+                if (event.dataTransfer.files.length) void addFiles(event.dataTransfer.files);
+              }}
+            >
               <div className="composer">
                 <div className="composer-meta">
                   <span>{statusText[active.status] || active.status}</span>
                   {busy ? <button className="link" onClick={() => send("steer")}>现在改口</button> : null}
                   {busy ? <button className="link" onClick={() => send("follow")}>做完再说</button> : null}
                 </div>
+                {activeAttachments.length ? (
+                  <div className="attach-row">
+                    {activeAttachments.map((item) => (
+                      <span className="attach-chip" key={item.id} title={item.path || item.name}>
+                        {item.image ? <img src={item.dataUrl} alt="" /> : <Icon name="file-text" size={13} />}
+                        <small>{item.name}</small>
+                        <button aria-label="移除附件" onClick={() => removeAttachment(item.id)}><Icon name="x" size={11} /></button>
+                      </span>
+                    ))}
+                    <small className="attach-hint">Enter 发送时一并附上</small>
+                  </div>
+                ) : null}
                 <div className="field">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    style={{ display: "none" }}
+                    onChange={(event) => {
+                      if (event.target.files?.length) void addFiles(event.target.files);
+                      event.target.value = "";
+                    }}
+                  />
+                  <button className="attach" aria-label="添加附件" title="添加图片或文件" onClick={() => fileInputRef.current?.click()}><Icon name="paperclip" size={15} /></button>
                   <textarea
                     value={draft}
-                    placeholder={busy ? "生成中。Enter 是现在改口。" : "输入任务。行首按 / 或 Ctrl+K 打开命令。"}
+                    placeholder={busy ? "生成中。Enter 是现在改口。" : "输入任务，可粘贴截图或拖入图片/文件。行首按 / 或 Ctrl+K 打开命令。"}
+                    onPaste={(event) => {
+                      const files = event.clipboardData?.files;
+                      if (files && files.length) {
+                        event.preventDefault();
+                        void addFiles(files);
+                      }
+                    }}
                     onContextMenu={(event) => {
                       event.preventDefault();
                       event.currentTarget.focus();
@@ -1097,11 +1248,12 @@ export function App() {
       {settings ? (
         <div className="overlay" onMouseDown={() => setSettings(false)}>
           <div className="sheet wide" onMouseDown={(event) => event.stopPropagation()}>
-            <h2>{settingsTab === "providers" ? "模型厂家" : settingsTab === "appearance" ? "外观" : "关于"}</h2>
+            <h2>{settingsTab === "providers" ? "模型厂家" : settingsTab === "appearance" ? "外观" : settingsTab === "account" ? "GitHub 账号" : "关于"}</h2>
             <div className="settings-body">
               <div className="settings-nav">
                 <button className={settingsTab === "providers" ? "active" : ""} onClick={() => setSettingsTab("providers")}><Icon name="cpu" size={14} /> 模型厂家</button>
                 <button className={settingsTab === "appearance" ? "active" : ""} onClick={() => setSettingsTab("appearance")}><Icon name="sparkles" size={14} /> 外观</button>
+                <button className={settingsTab === "account" ? "active" : ""} onClick={() => setSettingsTab("account")}><Icon name="github" size={14} /> 账号</button>
                 <button className={settingsTab === "about" ? "active" : ""} onClick={() => setSettingsTab("about")}><Icon name="message-circle" size={14} /> 关于</button>
               </div>
               <div className="settings-content">
@@ -1209,6 +1361,73 @@ export function App() {
                 <input type="range" min={0} max={100} value={bgVeil} onChange={(event) => setBgVeil(Number(event.target.value))} aria-label="背景白色遮罩透明度" />
                 <div className="slider-scale"><span>全透（只看照片）</span><span>纯白</span></div>
                 <p className="settings-note">菜单栏「背景」菜单里也可以随时调节。</p>
+              </div>
+            ) : null}
+            {settingsTab === "account" ? (
+              <div className="about-block">
+                {github && github.loggedIn && github.user ? (
+                  <div className="gh-user">
+                    <img className="gh-avatar" src={github.user.avatarUrl} alt="" referrerPolicy="no-referrer" />
+                    <div className="gh-id">
+                      <b>{github.user.name}</b>
+                      <small>@{github.user.login}</small>
+                    </div>
+                    <button onClick={() => { void window.pi.githubLogout().then(setGithub); }}>退出登录</button>
+                  </div>
+                ) : github && github.flow ? (
+                  <div className="gh-flow">
+                    <p>浏览器已打开 GitHub 授权页，点击绿色 <b>Authorize</b> 按钮即可完成登录：</p>
+                    <div className="actions">
+                      <button onClick={() => { void window.pi.openUrl(github.flow ? github.flow.authUrl : "https://github.com/login/oauth/authorize"); }}>重新打开浏览器</button>
+                      <button onClick={() => { void window.pi.githubCancel().then(setGithub); }}>取消</button>
+                    </div>
+                    <p className="dim"><Icon name="refresh" size={12} className="spin" /> 等待授权中…授权成功后会自动跳回，5 分钟后超时</p>
+                  </div>
+                ) : github && !github.clientIdSet ? (
+                  <div className="gh-setup">
+                    <p>首次使用需要一次性注册 OAuth App 并配置凭据：</p>
+                    <p className="dim">
+                      打开
+                      <a
+                        href="https://github.com/settings/developers"
+                        onClick={(event) => { event.preventDefault(); void window.pi.openUrl("https://github.com/settings/developers"); }}
+                      >github.com/settings/developers</a>
+                      → Generate new OAuth App → 名称随意，Homepage 填任意网址，<b>Authorization callback URL 填 http://localhost</b> → 创建后把 Client ID 和 Client Secret 粘贴到这里。
+                    </p>
+                    <input
+                      value={ghClientId}
+                      placeholder="Client ID（形如 Ov23li… 或 40 位十六进制）"
+                      onChange={(event) => setGhClientId(event.target.value)}
+                    />
+                    <input
+                      value={ghSecret}
+                      type="password"
+                      placeholder="Client Secret"
+                      onChange={(event) => setGhSecret(event.target.value)}
+                    />
+                    <div className="actions">
+                      <button
+                        className="primary"
+                        disabled={!ghClientId.trim() || !ghSecret.trim()}
+                        onClick={() => {
+                          void window.pi.githubSaveClient({ clientId: ghClientId.trim(), clientSecret: ghSecret.trim() }).then((state) => {
+                            setGithub(state);
+                            setGhClientId("");
+                            setGhSecret("");
+                            setNotice("凭据已保存");
+                          });
+                        }}
+                      >保存</button>
+                    </div>
+                  </div>
+                ) : github ? (
+                  <div className="gh-signin">
+                    <p>跳转到 GitHub 网页授权，点击同意即可登录。首次授权后，下次会自动跳回无需再点。</p>
+                    <button className="primary" disabled={ghBusy} onClick={() => { void ghLogin(); }}>
+                      <Icon name="github" size={14} /> 使用 GitHub 登录
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : null}
             {settingsTab === "about" ? (

@@ -124,9 +124,9 @@ export class PiProcess {
   setModel(provider, modelId) { return this.call("setModel", { provider, modelId }); }
   getAvailableThinkingLevels() { return this.call("getAvailableThinkingLevels"); }
   setThinkingLevel(level) { return this.call("setThinkingLevel", { level }); }
-  prompt(text, _images, behavior) { return this.call("prompt", { text, behavior }); }
-  steer(text) { return this.call("steer", { text }); }
-  followUp(text) { return this.call("followUp", { text }); }
+  prompt(text, images, behavior) { return this.call("prompt", { text, images, behavior }); }
+  steer(text, images) { return this.call("steer", { text, images }); }
+  followUp(text, images) { return this.call("followUp", { text, images }); }
   clearQueue() { return this.call("clearQueue"); }
   abort() { return this.call("abort"); }
   newSession() { return this.call("newSession"); }

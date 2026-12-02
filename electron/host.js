@@ -132,6 +132,7 @@ export class Host {
         modelId: workspace.modelId || "",
         thinking: workspace.thinking || "",
         modelsArg: workspace.modelsArg || "",
+        sessionFile: workspace.sessionFile || "",
       })),
     });
   }
@@ -159,6 +160,7 @@ export class Host {
       modelId: saved.modelId || "",
       thinking: saved.thinking || "",
       modelsArg: saved.modelsArg || "",
+      sessionFile: saved.sessionFile || "",
       sessionName: "",
       availableModels: [],
       thinkingLevels: [],
@@ -172,7 +174,7 @@ export class Host {
     this.workspaces.set(workspace.id, workspace);
     this.send("pi:workspace", this.publicWorkspace(workspace));
     this.scheduleSave();
-    this.boot(workspace).catch((error) => {
+    this.boot(workspace, saved.sessionFile || workspace.sessionFile || undefined).catch((error) => {
       this.patch(workspace.id, { status: "error", error: redact(error.message) });
     });
     return this.publicWorkspace(workspace);
@@ -214,6 +216,9 @@ export class Host {
       }
     }
     const thinkingLevels = await client.getAvailableThinkingLevels().catch(() => []);
+    // 记录当前会话文件，重启后精确恢复同一个会话（不依赖 --continue 猜测）
+    workspace.sessionFile = state.sessionFile || workspace.sessionFile || "";
+    this.scheduleSave();
     this.patch(workspace.id, {
       status: state.isStreaming ? "running" : "idle",
       error: "",
@@ -373,13 +378,13 @@ export class Host {
     return this.must(id).client.getAvailableThinkingLevels();
   }
 
-  async prompt(id, text, behavior) {
+  async prompt(id, text, images, behavior) {
     const workspace = this.must(id);
     this.patch(id, { status: "running", error: "" });
     try {
       const state = await workspace.client.getState();
       const streamingBehavior = behavior || (state.isStreaming ? "steer" : undefined);
-      const disposition = await workspace.client.prompt(text, undefined, streamingBehavior);
+      const disposition = await workspace.client.prompt(text, images, streamingBehavior);
       if (disposition === "handled") this.patch(id, { status: "idle" });
       return disposition;
     } catch (error) {
@@ -388,14 +393,14 @@ export class Host {
     }
   }
 
-  async steer(id, text) {
+  async steer(id, text, images) {
     const workspace = this.must(id);
-    return workspace.client.steer(text);
+    return workspace.client.steer(text, images);
   }
 
-  async follow(id, text) {
+  async follow(id, text, images) {
     const workspace = this.must(id);
-    return workspace.client.followUp(text);
+    return workspace.client.followUp(text, images);
   }
 
   async abort(id) {
@@ -467,6 +472,7 @@ export class Host {
         return { title: "模型范围", body: workspace.modelsArg || "已取消限制，重新连接后生效" };
       case "new": {
         await client.newSession();
+        try { workspace.sessionFile = (await client.getState()).sessionFile || ""; this.scheduleSave(); } catch {}
         this.patch(id, { sessionName: "" });
         this.replaceMessages(id, []);
         return { title: "新会话", body: "已开始一段新会话" };
@@ -474,6 +480,7 @@ export class Host {
       case "resume": {
         await client.switchSession(payload.path);
         await this.refreshTranscript(id);
+        try { workspace.sessionFile = (await client.getState()).sessionFile || payload.path; this.scheduleSave(); } catch { workspace.sessionFile = payload.path; this.scheduleSave(); }
         return { title: "恢复会话", body: path.basename(payload.path) };
       }
       case "name":
