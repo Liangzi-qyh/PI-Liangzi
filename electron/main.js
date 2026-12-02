@@ -1,13 +1,38 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, screen, shell } from "electron";
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Host } from "./host.js";
 import { listFiles, readWorkspaceFile, workspaceFilePath, writeWorkspaceFile } from "./files.js";
 import { gitChanges, gitDiff, commitAndPush } from "./git.js";
 import { deleteProvider, importModels, maskProviders, readJson, saveProvider, testProvider, writeJson, desktopDir } from "./models.js";
 import { githubState, setCredentials, startLogin, cancelLogin, logout as githubLogout, repoFromRemote, createIssue } from "./github.js";
+
+// ---------- 背景管理系统：用户自定义背景存 ~/.pi/desktop/backgrounds ----------
+const bgDir = path.join(desktopDir, "backgrounds");
+const BG_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
+
+function bgMime(name) {
+  const ext = path.extname(name).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".bmp") return "image/bmp";
+  return "image/jpeg";
+}
+
+function listCustomBackgrounds() {
+  try {
+    if (!existsSync(bgDir)) return [];
+    return readdirSync(bgDir)
+      .filter((name) => BG_EXTS.has(path.extname(name).toLowerCase()))
+      .sort()
+      .map((name) => ({ id: `custom:${name}`, name: name.replace(/\.[^.]+$/, "") }));
+  } catch {
+    return [];
+  }
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
@@ -226,6 +251,48 @@ function registerIpc() {
   ipcMain.handle("github:repo", (_event, { id }) => repoFromRemote(host.cwdOf(id)));
   ipcMain.handle("github:issue", (_event, { id, title, body }) => createIssue(host.cwdOf(id), String(title || ""), String(body || "")));
   ipcMain.handle("workspace:git-push", (_event, { id, message }) => commitAndPush(host.cwdOf(id), String(message || "update")));
+  ipcMain.handle("bg:list", () => listCustomBackgrounds());
+  ipcMain.handle("bg:add", async () => {
+    const result = await dialog.showOpenDialog(win, {
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }],
+    });
+    if (result.canceled || !result.filePaths.length) return [];
+    mkdirSync(bgDir, { recursive: true });
+    const added = [];
+    for (const src of result.filePaths) {
+      const ext = path.extname(src).toLowerCase();
+      if (!BG_EXTS.has(ext)) continue;
+      let name = path.basename(src);
+      if (existsSync(path.join(bgDir, name))) name = `${path.basename(src, ext)}-${Date.now()}${ext}`;
+      try {
+        copyFileSync(src, path.join(bgDir, name));
+        added.push({ id: `custom:${name}`, name: name.replace(/\.[^.]+$/, "") });
+      } catch {}
+    }
+    return added;
+  });
+  ipcMain.handle("bg:data", (_event, { id }) => {
+    if (typeof id !== "string" || !id.startsWith("custom:")) return "";
+    const name = path.basename(id.slice("custom:".length));
+    const file = path.join(bgDir, name);
+    try {
+      if (!existsSync(file)) return "";
+      return `data:${bgMime(name)};base64,${readFileSync(file).toString("base64")}`;
+    } catch {
+      return "";
+    }
+  });
+  ipcMain.handle("bg:delete", (_event, { id }) => {
+    if (typeof id !== "string" || !id.startsWith("custom:")) return false;
+    const name = path.basename(id.slice("custom:".length));
+    try {
+      rmSync(path.join(bgDir, name));
+      return true;
+    } catch {
+      return false;
+    }
+  });
   ipcMain.handle("workspace:reload", (_event, id) => host.reload(id));
   ipcMain.handle("workspace:command", async (_event, { id, name, payload }) => {
     if (name === "import") {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { BuiltinCommand, CommandResult, ContextUsageInfo, GithubState, ModelChoice, ProviderConfig, SessionInfo, SessionStatsInfo, UiRequest, Workspace } from "./global";
+import type { BackgroundInfo, BuiltinCommand, CommandResult, ContextUsageInfo, GithubState, ModelChoice, ProviderConfig, SessionInfo, SessionStatsInfo, UiRequest, Workspace } from "./global";
 import { actionLabel, applyEvent, historyToChat, toolKind, type ChatMessage, type ToolCard } from "./messages";
 import { Icon } from "./icons";
 import { Markdown } from "./markdown";
@@ -49,6 +49,22 @@ const thinkingLabel: Record<string, string> = {
 const featuredCommands = ["new", "resume", "model", "thinking", "compact", "copy", "export", "trust", "reload", "settings"];
 
 const starters = ["说明这个项目", "找出可能的错误", "列出接下来可以做的事"];
+
+// 动态背景用：噪点纹理与遮罩渐变（与 styles.css 默认栈保持一致）
+const BG_NOISE = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.06'/%3E%3C/svg%3E\")";
+const BG_VEIL = "linear-gradient(rgba(250, 251, 253, var(--veil, 0.12)) 0%, rgba(240, 243, 248, min(1, calc(var(--veil, 0.12) * 1.2))) 100%)";
+
+function BgThumb({ id }: { id: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    window.pi.bgData(id).then((data) => {
+      if (!cancelled && data) setUrl(data);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [id]);
+  return <span className="bg-preview" style={url ? { backgroundImage: `url("${url}")` } : undefined} />;
+}
 
 type FileEntry = { name: string; path: string; directory: boolean };
 type GitChange = { path: string; code: string; kind: string };
@@ -220,6 +236,11 @@ export function App() {
   const [ghCommitMsg, setGhCommitMsg] = useState("");
   const [ghActionBusy, setGhActionBusy] = useState(false);
   const veilLoadedRef = useRef(false);
+  const [bgSheet, setBgSheet] = useState(false);
+  const [backgrounds, setBackgrounds] = useState<BackgroundInfo[]>([]);
+  const [bgId, setBgId] = useState("default");
+  const [bgUrl, setBgUrl] = useState("");
+  const [bgBusy, setBgBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const [gitState, setGitState] = useState<{ id: string; repo: boolean; changes: GitChange[] }>({ id: "", repo: false, changes: [] });
   const [pending, setPending] = useState<BuiltinCommand | null>(null);
@@ -311,8 +332,54 @@ export function App() {
     window.pi.getUiState().then((state) => {
       if (typeof state.veil === "number") setBgVeil(state.veil);
       if (!state.onboarded) setOnboardStep(1);
+      if (typeof state.background === "string" && state.background !== "default") void applyBackground(state.background);
     }).catch(() => {}).finally(() => { veilLoadedRef.current = true; });
   }, []);
+
+  async function applyBackground(id: string) {
+    setBgId(id);
+    void window.pi.setUiState({ background: id });
+    if (id.startsWith("custom:")) {
+      const data = await window.pi.bgData(id);
+      if (data) {
+        setBgUrl(data);
+      } else {
+        setBgId("default");
+        setBgUrl("");
+        void window.pi.setUiState({ background: "default" });
+      }
+    } else {
+      setBgUrl("");
+    }
+  }
+
+  function openBgSheet() {
+    window.pi.bgList().then(setBackgrounds).catch(() => {});
+    setBgSheet(true);
+  }
+
+  async function addBackgrounds() {
+    setBgBusy(true);
+    try {
+      const added = await window.pi.bgAdd();
+      if (added.length) setBackgrounds((current) => [...current, ...added]);
+    } finally {
+      setBgBusy(false);
+    }
+  }
+
+  async function deleteBackground(id: string) {
+    const ok = await window.pi.bgDelete(id);
+    if (!ok) return;
+    setBackgrounds((current) => current.filter((item) => item.id !== id));
+    if (bgId === id) await applyBackground("default");
+  }
+
+  const bgStyle = useMemo(() => {
+    if (bgId === "none") return { background: `${BG_NOISE}, ${BG_VEIL}, linear-gradient(180deg, #e9edf4 0%, #d7dde7 100%)` };
+    if (bgId.startsWith("custom:") && bgUrl) return { background: `${BG_NOISE}, ${BG_VEIL}, url("${bgUrl}") center / cover no-repeat` };
+    return {};
+  }, [bgId, bgUrl]);
 
   useEffect(() => {
     if (!veilLoadedRef.current) return;
@@ -914,7 +981,7 @@ export function App() {
   ];
 
   return (
-    <div className="app" style={{ "--veil": bgVeil / 100 } as React.CSSProperties}>
+    <div className="app" style={{ "--veil": bgVeil / 100, ...bgStyle } as unknown as React.CSSProperties}>
       <div className="menubar" onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; void window.pi.maximize(); }}>
         <strong><Icon name="terminal" size={15} className="ic-brand" /> PI-Liangzi</strong>
         {menus.map((entry) => (
@@ -926,6 +993,8 @@ export function App() {
                   <div className="slider-head"><span>背景白色遮罩</span><b>{bgVeil}%</b></div>
                   <input type="range" min={0} max={100} value={bgVeil} onChange={(event) => setBgVeil(Number(event.target.value))} aria-label="背景白色遮罩透明度" />
                   <div className="slider-scale"><span>全透（只看照片）</span><span>纯白</span></div>
+                  <div className="sep" />
+                  <button className="bg-manage" onClick={() => openBgSheet()}><Icon name="image" size={12} /> 管理背景…</button>
                 </div>
               ) : (
               <div className="dropdown">
@@ -1763,6 +1832,42 @@ export function App() {
                 </div>
               </>
             )}
+          </div>
+        </div>
+      ) : null}
+      {bgSheet ? (
+        <div className="overlay" onMouseDown={() => setBgSheet(false)}>
+          <div className="sheet" onMouseDown={(event) => event.stopPropagation()}>
+            <h2>背景管理</h2>
+            <div className="bg-grid">
+              <button className={`bg-card${bgId === "default" ? " active" : ""}`} onClick={() => { void applyBackground("default"); }}>
+                <span className="bg-preview default-bg" />
+                <small>默认壁纸</small>
+              </button>
+              <button className={`bg-card${bgId === "none" ? " active" : ""}`} onClick={() => { void applyBackground("none"); }}>
+                <span className="bg-preview none-bg" />
+                <small>纯净玻璃</small>
+              </button>
+              {backgrounds.map((item) => (
+                <div key={item.id} className={`bg-card${bgId === item.id ? " active" : ""}`} onClick={() => { void applyBackground(item.id); }}>
+                  <BgThumb id={item.id} />
+                  <small>{item.name}</small>
+                  <button
+                    className="bg-del"
+                    aria-label="删除背景"
+                    onClick={(event) => { event.stopPropagation(); void deleteBackground(item.id); }}
+                  ><Icon name="x" size={11} /></button>
+                </div>
+              ))}
+              <button className="bg-card bg-add" disabled={bgBusy} onClick={() => { void addBackgrounds(); }}>
+                <Icon name="plus" size={20} />
+                <small>添加图片</small>
+              </button>
+            </div>
+            <p className="settings-note">自定义背景保存在本机 ~/.pi/desktop/backgrounds/，点选卡片即可切换；透暗程度用菜单「背景」滑块调节。</p>
+            <div className="actions">
+              <button className="primary" onClick={() => setBgSheet(false)}>完成</button>
+            </div>
           </div>
         </div>
       ) : null}

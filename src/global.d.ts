@@ -98,6 +98,8 @@ export type WorkspaceStats = { stats: SessionStatsInfo | null; contextUsage: Con
 
 export type SessionInfo = { path: string; name: string; mtime: number };
 
+export type BackgroundInfo = { id: string; name: string };
+
 declare global {
   interface Window {
     pi: {
@@ -137,6 +139,10 @@ declare global {
       githubRepo: (id: string) => Promise<{ owner: string; repo: string } | null>;
       githubIssue: (id: string, title: string, body: string) => Promise<{ ok: boolean; url?: string; number?: number; error?: string }>;
       gitPush: (id: string, message: string) => Promise<{ ok: boolean; output?: string; error?: string }>;
+      bgList: () => Promise<Array<{ id: string; name: string }>>;
+      bgAdd: () => Promise<Array<{ id: string; name: string }>>;
+      bgData: (id: string) => Promise<string>;
+      bgDelete: (id: string) => Promise<boolean>;
       onFocusWorkspace: (callback: (payload: { id: string }) => void) => () => void;
       forkMessages: (id: string) => Promise<Array<{ entryId: string; text: string }>>;
       command: (id: string, name: string, payload?: Record<string, unknown>) => Promise<CommandResult>;

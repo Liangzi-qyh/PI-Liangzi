@@ -22,6 +22,7 @@
     "asar": false,
     "files": [
       "electron/**/*",
+      "shared/**/*",
       "dist/**/*",
       "package.json"
     ],
