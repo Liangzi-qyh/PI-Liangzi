@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, openSync, readSync, closeSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { builtinCommands } from "../shared/commands.js";
@@ -452,15 +452,65 @@ export class Host {
     const workspace = this.must(id);
     const dir = sessionDirFor(workspace.cwd);
     if (!existsSync(dir)) return [];
+    const currentFile = workspace.sessionFile ? path.resolve(workspace.sessionFile) : "";
     return readdirSync(dir)
       .filter((name) => name.endsWith(".jsonl"))
       .map((name) => {
         const file = path.join(dir, name);
         const stat = statSync(file);
-        return { path: file, name, mtime: stat.mtimeMs };
+        let title = "";
+        try {
+          // 只读前 48KB 提取首条用户消息作为标题，避免读入大文件
+          const fd = openSync(file, "r");
+          const buf = Buffer.alloc(49152);
+          const n = readSync(fd, buf, 0, 49152, 0);
+          closeSync(fd);
+          for (const line of buf.toString("utf8", 0, n).split("\n")) {
+            if (!line.includes("\"role\":\"user\"")) continue;
+            try {
+              const entry = JSON.parse(line);
+              const content = entry.message?.content;
+              const text = typeof content === "string" ? content : Array.isArray(content) ? content.filter((b) => b?.type === "text").map((b) => String(b.text || "")).join(" ") : "";
+              const clean = text.replace(/\s+/g, " ").trim();
+              if (clean.length >= 4) { title = clean.slice(0, 60); break; }
+            } catch {}
+          }
+        } catch {}
+        return { path: file, name, mtime: stat.mtimeMs, size: stat.size, title, current: currentFile !== "" && path.resolve(file) === currentFile };
       })
       .sort((a, b) => b.mtime - a.mtime)
-      .slice(0, 40);
+      .slice(0, 60);
+  }
+
+  // 删除单个会话文件；若删的是当前会话，工作区切到全新会话
+  async deleteSession(id, filePath) {
+    const workspace = this.must(id);
+    const dir = path.resolve(sessionDirFor(workspace.cwd));
+    const resolved = path.resolve(filePath);
+    if (!resolved.startsWith(dir + path.sep)) throw new Error("路径不在当前工作区会话目录内");
+    const isCurrent = resolved === (workspace.sessionFile ? path.resolve(workspace.sessionFile) : "");
+    if (isCurrent) {
+      await this.must(id).client.newSession();
+      const state = await this.must(id).client.getState().catch(() => null);
+      workspace.sessionFile = state?.sessionFile || "";
+      this.lastSessions.set(workspace.cwd, workspace.sessionFile || "");
+      workspace.messages = [];
+      this.replaceMessages(id, []);
+      this.patch(id, { sessionName: "" });
+    }
+    rmSync(resolved, { force: true });
+    this.scheduleSave();
+    return { ok: true, wasCurrent: isCurrent };
+  }
+
+  // 自动/手动设置会话标题（不弹结果框）
+  async setSessionTitle(id, title) {
+    const workspace = this.must(id);
+    const clean = String(title || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!clean) return false;
+    try { await this.must(id).client.setSessionName(clean); } catch {}
+    this.patch(id, { sessionName: clean });
+    return true;
   }
 
   async forkMessages(id) {

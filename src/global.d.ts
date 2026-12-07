@@ -104,7 +104,7 @@ export type ContextUsageInfo = { tokens: number | null; contextWindow: number; p
 
 export type WorkspaceStats = { stats: SessionStatsInfo | null; contextUsage: ContextUsageInfo | null };
 
-export type SessionInfo = { path: string; name: string; mtime: number };
+export type SessionInfo = { path: string; name: string; mtime: number; size?: number; title?: string; current?: boolean };
 
 export type BackgroundInfo = { id: string; name: string };
 
@@ -145,6 +145,8 @@ declare global {
       filePathForFile: (file: File) => string;
       abort: (id: string) => Promise<string>;
       sessions: (id: string) => Promise<SessionInfo[]>;
+      sessionDelete: (id: string, filePath: string) => Promise<{ ok: boolean; wasCurrent: boolean }>;
+      sessionTitle: (id: string, title: string) => Promise<boolean>;
       sessionStats: (id: string) => Promise<WorkspaceStats>;
       getUiState: () => Promise<Record<string, unknown>>;
       setUiState: (patch: Record<string, unknown>) => Promise<Record<string, unknown>>;

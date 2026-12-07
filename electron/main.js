@@ -265,6 +265,8 @@ function registerIpc() {
   ipcMain.handle("workspace:follow", (_event, { id, text, images }) => host.follow(id, text, images));
   ipcMain.handle("workspace:abort", (_event, id) => host.abort(id));
   ipcMain.handle("workspace:sessions", (_event, id) => host.sessions(id));
+  ipcMain.handle("workspace:session-delete", (_event, { id, path: filePath }) => host.deleteSession(id, filePath));
+  ipcMain.handle("session:title", (_event, { id, title }) => host.setSessionTitle(id, title));
   ipcMain.handle("workspace:forkMessages", (_event, id) => host.forkMessages(id));
   ipcMain.handle("workspace:stats", (_event, { id }) => host.stats(id));
   ipcMain.handle("ui-state:get", () => loadUiState());

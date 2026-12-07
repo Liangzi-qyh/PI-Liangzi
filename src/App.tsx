@@ -223,6 +223,12 @@ export function App() {
   const [usage, setUsage] = useState<{ stats: SessionStatsInfo | null; contextUsage: ContextUsageInfo | null } | null>(null);
   const [sessionSheet, setSessionSheet] = useState(false);
   const [sessionList, setSessionList] = useState<SessionInfo[]>([]);
+  const [sessionQuery, setSessionQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(80);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [highlightKey, setHighlightKey] = useState("");
+  const findInputRef = useRef<HTMLInputElement>(null);
   const [sessionTarget, setSessionTarget] = useState("");
   const [ckptSheetId, setCkptSheetId] = useState("");
   const [ckptTurns, setCkptTurns] = useState<CheckpointTurn[]>([]);
@@ -356,6 +362,13 @@ export function App() {
   }, []);
 
   useEffect(() => window.pi.onFocusWorkspace(({ id }) => setActiveId(id)), []);
+
+  // 切换工作区/会话后重置窗口化渲染计数，避免大对话首屏卡顿
+  useEffect(() => {
+    setVisibleCount(80);
+    setFindOpen(false);
+    setFindQuery("");
+  }, [activeId]);
 
   useEffect(() => {
     window.pi.getUiState().then((state) => {
@@ -553,6 +566,10 @@ export function App() {
       } else if ((event.ctrlKey || event.metaKey) && event.key === "0") {
         event.preventDefault();
         void window.pi.appZoom(0);
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setFindOpen(true);
+        setTimeout(() => findInputRef.current?.focus(), 30);
       } else if (event.key === "Escape") {
         if (palette || pending || hotkeys || menu) {
           setPalette(false);
@@ -724,6 +741,8 @@ export function App() {
     const atts = attachments[active.id] || [];
     const trimmed = text.trim();
     if (!trimmed && !atts.length) return;
+    // 首条提问自动生成会话标题（仅在无标题时，不弹窗不打扰）
+    if (kind === "prompt" && !active.sessionName && trimmed) void window.pi.sessionTitle(active.id, trimmed).catch(() => {});
     const images = atts.filter((item) => item.image).map((item) => ({ type: "image" as const, data: item.dataUrl.split(",")[1] || "", mimeType: item.mime }));
     const fileNotes = atts.filter((item) => !item.image && item.path).map((item) => `[附件文件：${item.path}]`);
     const fullText = [...fileNotes, trimmed].filter(Boolean).join("\n") || (images.length ? "请查看这些图片。" : "");
@@ -761,8 +780,9 @@ export function App() {
     if (!sessionTarget) return;
     try {
       await window.pi.command(sessionTarget, "resume", { path: item.path });
-      setSessionSheet(false);
-      setNotice(`已切换到 ${item.name.replace(/\.jsonl$/, "")}`);
+      setSessionList(await window.pi.sessions(sessionTarget));
+      setVisibleCount(80);
+      setNotice(`已切换到 ${item.title || item.name.replace(/\.jsonl$/, "")}`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
@@ -978,6 +998,15 @@ export function App() {
   }
 
   const messages = active ? chats[active.id] || [] : [];
+  // 窗口化渲染：只渲染最近 N 条，避免大对话（上千条）首屏卡死/白屏
+  const shownMessages = messages.length > visibleCount ? messages.slice(messages.length - visibleCount) : messages;
+  const findLower = findQuery.trim().toLowerCase();
+  const findMatches = findLower ? messages.filter((item) => item.text.toLowerCase().includes(findLower) || item.tools.some((tool) => tool.output.toLowerCase().includes(findLower))) : [];
+  function jumpToMessage(key: string) {
+    setHighlightKey(key);
+    document.querySelector(`[data-key="${key}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => setHighlightKey(""), 2200);
+  }
   const changes = active && gitState.id === active.id ? gitState.changes : [];
   const marks = Object.fromEntries(changes.map((change) => [change.path, change.kind]));
 
@@ -1396,6 +1425,21 @@ export function App() {
               </div>
             ) : (
             <div className="transcript" ref={transcriptRef}>
+              {findOpen ? (
+                <div className="findbar">
+                  <Icon name="search" size={13} />
+                  <input ref={findInputRef} autoFocus value={findQuery} onChange={(event) => setFindQuery(event.target.value)} placeholder="在当前对话中查找…" onKeyDown={(event) => { if (event.key === "Escape") setFindOpen(false); }} />
+                  <span className="find-count">{findLower ? `${findMatches.length} 条匹配` : ""}</span>
+                  <button onClick={() => { setFindOpen(false); setFindQuery(""); }}>✕</button>
+                </div>
+              ) : null}
+              {findOpen && findLower && findMatches.length ? (
+                <div className="find-results">
+                  {findMatches.slice(-12).map((item) => (
+                    <button key={item.key} onClick={() => jumpToMessage(item.key)}>{item.text.replace(/\s+/g, " ").slice(0, 90) || "（工具输出匹配）"}</button>
+                  ))}
+                </div>
+              ) : null}
               {messages.length === 0 ? (
                 <div className="empty">
                   <p><Icon name="sparkles" size={13} /> 从一件具体的事开始。</p>
@@ -1404,13 +1448,19 @@ export function App() {
                   </div>
                 </div>
               ) : null}
-              {messages.map((message, index) => {
-                const streaming = busy && index === messages.length - 1 && message.role === "assistant";
+              {messages.length > shownMessages.length ? (
+                <button className="load-earlier" onClick={() => setVisibleCount((count) => count + 200)}>
+                  ↑ 加载更早的对话（还有 {messages.length - shownMessages.length} 条）
+                </button>
+              ) : null}
+              {shownMessages.map((message, index) => {
+                const streaming = busy && index === shownMessages.length - 1 && message.role === "assistant";
                 const seconds = message.thinkingMs && message.thinkingMs >= 1000 ? Math.round(message.thinkingMs / 1000) : 0;
                 return (
                   <article
                     key={message.key}
-                    className={message.role}
+                    data-key={message.key}
+                    className={`${message.role}${highlightKey === message.key ? " find-hit" : ""}`}
                     onContextMenu={(event) => {
                       if (!message.text) return;
                       event.preventDefault();
@@ -1421,7 +1471,7 @@ export function App() {
                       ];
                       if (message.role === "user") {
                         items.push({ label: "编辑并重发（放入输入框）", action: () => { setDraft(message.text); setNotice("已放入输入框，编辑后回车发送"); } });
-                        const userIndex = messages.slice(0, index + 1).filter((item) => item.role === "user").length - 1;
+                        const userIndex = shownMessages.slice(0, index + 1).filter((item) => item.role === "user").length - 1;
                         items.push({ label: "从此处分叉新会话", action: () => { void forkFromUser(userIndex, message.text); } });
                       }
                       if (message.role === "assistant" && index === messages.length - 1) {
@@ -2141,24 +2191,61 @@ export function App() {
         </div>
       ) : null}
       {sessionSheet ? (
-        <div className="overlay" onMouseDown={() => setSessionSheet(false)}>
-          <div className="sheet narrow" onMouseDown={(event) => event.stopPropagation()}>
-            <h2>历史会话</h2>
-            {sessionList.length === 0 ? (
-              <p>这个工作区还没有历史会话文件。</p>
-            ) : (
-              <div className="session-list">
-                {sessionList.map((item) => (
-                  <button key={item.path} className="session-row" onClick={() => { void resumeSession(item); }}>
+        <div className="overlay left" onMouseDown={() => setSessionSheet(false)}>
+          <div className="chat-panel" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="chat-panel-head">
+              <h2>历史会话</h2>
+              <button
+                className="new-chat"
+                onClick={async () => {
+                  if (!sessionTarget) return;
+                  try {
+                    await window.pi.command(sessionTarget, "new", {});
+                    setSessionSheet(false);
+                    setNotice("已开始新会话");
+                  } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+                }}
+              >
+                <Icon name="sparkles" size={13} /> 新会话
+              </button>
+            </div>
+            <div className="chat-search">
+              <Icon name="search" size={13} />
+              <input value={sessionQuery} onChange={(event) => setSessionQuery(event.target.value)} placeholder="搜索会话…" />
+            </div>
+            <div className="chat-list">
+              {(() => {
+                const q = sessionQuery.trim().toLowerCase();
+                const list = q ? sessionList.filter((item) => (item.title || "").toLowerCase().includes(q) || item.name.toLowerCase().includes(q)) : sessionList;
+                if (!list.length) return <p className="chat-empty">{sessionList.length === 0 ? "还没有历史会话" : "没有匹配的会话"}</p>;
+                return list.map((item) => (
+                  <div
+                    key={item.path}
+                    className={`chat-row${item.current ? " current" : ""}`}
+                    onClick={() => { void resumeSession(item); }}
+                  >
                     <Icon name="file-text" size={14} />
-                    <span>
-                      <b>{item.name.replace(/\.jsonl$/, "")}</b>
-                      <small>{new Date(item.mtime).toLocaleString("zh-CN")}</small>
+                    <span className="chat-row-body">
+                      <b>{item.title || item.name.replace(/\.jsonl$/, "")}</b>
+                      <small>{new Date(item.mtime).toLocaleString("zh-CN")}{item.size ? ` · ${Math.max(1, Math.round(item.size / 1024))} KB` : ""}{item.current ? " · 当前" : ""}</small>
                     </span>
-                  </button>
-                ))}
-              </div>
-            )}
+                    <button
+                      className="chat-row-del"
+                      title="删除这条会话"
+                      onClick={async (event) => {
+                        event.stopPropagation();
+                        if (!sessionTarget) return;
+                        try {
+                          const result = await window.pi.sessionDelete(sessionTarget, item.path);
+                          setSessionList((list) => list.filter((entry) => entry.path !== item.path));
+                          setNotice(result.wasCurrent ? "已删除该会话（当前工作区已切到新会话）" : "已删除该会话");
+                        } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+                      }}
+                    >✕</button>
+                  </div>
+                ));
+              })()}
+            </div>
             <div className="actions">
               <button onClick={() => setSessionSheet(false)}>关闭</button>
             </div>

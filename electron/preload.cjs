@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld("pi", {
   filePathForFile: (file) => { try { return webUtils.getPathForFile(file) || ""; } catch { return ""; } },
   abort: (id) => ipcRenderer.invoke("workspace:abort", id),
   sessions: (id) => ipcRenderer.invoke("workspace:sessions", id),
+  sessionDelete: (id, filePath) => ipcRenderer.invoke("workspace:session-delete", { id, path: filePath }),
+  sessionTitle: (id, title) => ipcRenderer.invoke("session:title", { id, title }),
   sessionStats: (id) => ipcRenderer.invoke("workspace:stats", { id }),
   getUiState: () => ipcRenderer.invoke("ui-state:get"),
   setUiState: (patch) => ipcRenderer.invoke("ui-state:set", patch),

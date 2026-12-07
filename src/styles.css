@@ -1486,3 +1486,42 @@ button:disabled { opacity: 0.55; cursor: default; }
 .sheet button.danger-btn { background: linear-gradient(180deg, rgba(255, 96, 84, 0.92) 0%, rgba(232, 64, 52, 0.92) 100%); color: #fff; border: 1px solid rgba(190, 40, 30, 0.55); border-radius: 8px; min-height: 32px; padding: 0 16px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 14px rgba(190, 40, 30, 0.22); }
 .sheet button.danger-btn:hover:not(:disabled) { background: linear-gradient(180deg, rgba(255, 82, 70, 0.96) 0%, rgba(214, 52, 42, 0.96) 100%); }
 .sheet button.danger-btn:disabled { opacity: 0.5; }
+
+/* ===== Cursor 式历史会话侧栏 ===== */
+.overlay.left { align-items: stretch; justify-content: flex-start; }
+.chat-panel { width: 340px; max-width: 86vw; height: 100%; display: flex; flex-direction: column; background: var(--glass-solid, rgba(24, 24, 26, 0.92)); border-right: 1px solid var(--separator); animation: panelIn 0.18s ease; }
+@keyframes panelIn { from { transform: translateX(-24px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+.chat-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px; }
+.chat-panel-head h2 { margin: 0; font-size: 15px; }
+.chat-panel-head .new-chat { display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--separator); color: var(--text); border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+.chat-panel-head .new-chat:hover { background: rgba(255, 255, 255, 0.14); }
+.chat-search { display: flex; align-items: center; gap: 6px; margin: 0 14px 10px; padding: 6px 10px; border: 1px solid var(--separator); border-radius: 9px; background: rgba(255, 255, 255, 0.05); color: var(--muted); }
+.chat-search input { flex: 1; background: none; border: none; outline: none; color: var(--text); font-size: 13px; }
+.chat-list { flex: 1; overflow-y: auto; padding: 2px 8px 10px; }
+.chat-row { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 10px; cursor: pointer; color: var(--text); position: relative; }
+.chat-row:hover { background: rgba(255, 255, 255, 0.06); }
+.chat-row.current { background: rgba(0, 122, 255, 0.14); }
+.chat-row.current::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--blue); }
+.chat-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-row-body b { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-row-body small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-row-del { opacity: 0; border: none; background: none; color: var(--muted); font-size: 13px; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
+.chat-row:hover .chat-row-del { opacity: 1; }
+.chat-row-del:hover { color: var(--danger); background: rgba(255, 59, 48, 0.12); }
+.chat-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 28px 0; }
+
+/* ===== 窗口化渲染：加载更早 ===== */
+.load-earlier { display: block; margin: 14px auto 4px; padding: 7px 18px; border-radius: 999px; border: 1px solid var(--separator); background: rgba(255, 255, 255, 0.06); color: var(--text); font-size: 12.5px; cursor: pointer; }
+.load-earlier:hover { background: rgba(255, 255, 255, 0.12); }
+
+/* ===== 对话内查找 ===== */
+.findbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 7px 12px; border: 1px solid var(--separator); border-radius: 10px; background: var(--glass-solid, rgba(24, 24, 26, 0.94)); color: var(--muted); }
+.findbar input { flex: 1; background: none; border: none; outline: none; color: var(--text); font-size: 13px; }
+.findbar .find-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.findbar button { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 6px; }
+.findbar button:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+.find-results { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; max-height: 190px; overflow-y: auto; }
+.find-results button { text-align: left; padding: 8px 12px; border-radius: 9px; border: 1px solid var(--separator); background: rgba(255, 255, 255, 0.04); color: var(--text); font-size: 12.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.find-results button:hover { background: rgba(0, 122, 255, 0.14); }
+article.find-hit { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 12px; animation: findFlash 2.2s ease forwards; }
+@keyframes findFlash { 0%, 60% { outline-color: var(--blue); } 100% { outline-color: transparent; } }
