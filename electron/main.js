@@ -443,9 +443,9 @@ function registerIpc() {
     let kept = 0;
     let freed = 0;
     // 会话记录：保留 state.json 登记的活跃会话 + 最近 2 分钟内有写入的文件
-    const state = readJson(path.join(desktopDir(), "state.json"), {});
+    const state = readJson(path.join(desktopDir, "state.json"), {});
     const keepFiles = new Set((state.workspaces || []).map((w) => w.sessionFile).filter(Boolean));
-    const sessionsRoot = path.join(agentDir(), "sessions");
+    const sessionsRoot = path.join(agentDir, "sessions");
     if (fs.existsSync(sessionsRoot)) {
       for (const dir of fs.readdirSync(sessionsRoot)) {
         const full = path.join(sessionsRoot, dir);
@@ -464,7 +464,7 @@ function registerIpc() {
       }
     }
     // 检查点快照
-    const ckptRoot = path.join(desktopDir(), "checkpoints");
+    const ckptRoot = path.join(desktopDir, "checkpoints");
     if (fs.existsSync(ckptRoot)) {
       for (const dir of fs.readdirSync(ckptRoot)) {
         const full = path.join(ckptRoot, dir);
@@ -474,7 +474,7 @@ function registerIpc() {
       }
     }
     // 插件目录快照缓存
-    const catalog = path.join(desktopDir(), "catalog.json");
+    const catalog = path.join(desktopDir, "catalog.json");
     if (fs.existsSync(catalog)) {
       try { freed += fs.statSync(catalog).size; } catch {}
       fs.rmSync(catalog, { force: true });
