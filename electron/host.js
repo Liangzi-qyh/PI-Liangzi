@@ -71,6 +71,8 @@ export class Host {
     this.send = send;
     this.hooks = hooks;
     this.workspaces = new Map();
+    // cwd → 最近使用的会话文件，跨重启记住每个文件夹的对话进度（工作区列表丢失也能恢复）
+    this.lastSessions = new Map(Object.entries(readJson(statePath, {}).lastSessions || {}));
     this.saveTimer = null;
   }
 
@@ -128,6 +130,12 @@ export class Host {
     this.saveTimer = setTimeout(() => this.save(), 200);
   }
 
+  rememberSession(workspace, file) {
+    workspace.sessionFile = file || "";
+    if (file) this.lastSessions.set(workspace.cwd, file);
+    this.scheduleSave();
+  }
+
   save() {
     writeJson(statePath, {
       workspaces: [...this.workspaces.values()].map((workspace) => ({
@@ -139,6 +147,7 @@ export class Host {
         modelsArg: workspace.modelsArg || "",
         sessionFile: workspace.sessionFile || "",
       })),
+      lastSessions: Object.fromEntries(this.lastSessions),
     });
   }
 
@@ -165,7 +174,7 @@ export class Host {
       modelId: saved.modelId || "",
       thinking: saved.thinking || "",
       modelsArg: saved.modelsArg || "",
-      sessionFile: saved.sessionFile || "",
+      sessionFile: saved.sessionFile || this.lastSessions.get(resolved) || "",
       sessionName: "",
       availableModels: [],
       thinkingLevels: [],
@@ -187,6 +196,9 @@ export class Host {
 
   async boot(workspace, sessionFile) {
     const sameFolder = [...this.workspaces.values()].filter((item) => item.cwd === workspace.cwd && item.id !== workspace.id && item.client);
+    // 记忆的会话文件已被删除（如清除历史）时降级 --continue，避免空会话报错
+    if (sessionFile && !existsSync(sessionFile)) sessionFile = this.lastSessions.get(workspace.cwd) || "";
+    if (sessionFile && !existsSync(sessionFile)) sessionFile = "";
     const args = [];
     if (workspace.modelsArg) args.push("--models", workspace.modelsArg);
     if (sessionFile) args.push("--session", sessionFile);
@@ -222,8 +234,7 @@ export class Host {
     }
     const thinkingLevels = await client.getAvailableThinkingLevels().catch(() => []);
     // 记录当前会话文件，重启后精确恢复同一个会话（不依赖 --continue 猜测）
-    workspace.sessionFile = state.sessionFile || workspace.sessionFile || "";
-    this.scheduleSave();
+    this.rememberSession(workspace, state.sessionFile || workspace.sessionFile || "");
     this.patch(workspace.id, {
       status: state.isStreaming ? "running" : "idle",
       error: "",
@@ -483,7 +494,7 @@ export class Host {
         return { title: "模型范围", body: workspace.modelsArg || "已取消限制，重新连接后生效" };
       case "new": {
         await client.newSession();
-        try { workspace.sessionFile = (await client.getState()).sessionFile || ""; this.scheduleSave(); } catch {}
+        try { this.rememberSession(workspace, (await client.getState()).sessionFile || ""); } catch {}
         this.patch(id, { sessionName: "" });
         this.replaceMessages(id, []);
         return { title: "新会话", body: "已开始一段新会话" };
@@ -491,7 +502,7 @@ export class Host {
       case "resume": {
         await client.switchSession(payload.path);
         await this.refreshTranscript(id);
-        try { workspace.sessionFile = (await client.getState()).sessionFile || payload.path; this.scheduleSave(); } catch { workspace.sessionFile = payload.path; this.scheduleSave(); }
+        try { this.rememberSession(workspace, (await client.getState()).sessionFile || payload.path); } catch { this.rememberSession(workspace, payload.path); }
         return { title: "恢复会话", body: path.basename(payload.path) };
       }
       case "name":
