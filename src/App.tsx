@@ -293,6 +293,22 @@ export function App() {
       for (const workspace of snapshot.workspaces) seeded[workspace.id] = historyToChat((workspace.messages || []) as never[]);
       setChats(seeded);
     }).catch((error) => setNotice(String(error)));
+    // 兑底：若首次 get 时工作区还在恢复中（boot 未完成），延后补拉一次。
+    // 仅在该工作区当前无消息时填充，不会覆盖正在进行的会话。
+    const backstop = setTimeout(() => {
+      window.pi.get().then((snapshot) => {
+        setWorkspaces((current) => {
+          const map = new Map(current.map((workspace) => [workspace.id, workspace]));
+          for (const workspace of snapshot.workspaces) map.set(workspace.id, { ...map.get(workspace.id), ...workspace });
+          return [...map.values()];
+        });
+        for (const workspace of snapshot.workspaces) {
+          if ((workspace.messages || []).length) {
+            setChats((current) => (current[workspace.id]?.length ? current : { ...current, [workspace.id]: historyToChat(workspace.messages as never[]) }));
+          }
+        }
+      }).catch(() => {});
+    }, 2500);
     const stops = [
       window.pi.onWorkspace(applyWorkspace),
       window.pi.onMessages(({ id, messages }) => setChats((current) => ({ ...current, [id]: historyToChat(messages) }))),
@@ -311,7 +327,10 @@ export function App() {
         setDialogText(request.prefill || "");
       }),
     ];
-    return () => stops.forEach((stop) => stop());
+    return () => {
+      clearTimeout(backstop);
+      stops.forEach((stop) => stop());
+    };
   }, []);
 
   useEffect(() => {

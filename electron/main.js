@@ -562,6 +562,13 @@ app.whenReady().then(async () => {
   createWindow();
   setupAutoUpdate();
   await host.restore();
+  // 恢复完成后兜底广播一次全量历史消息：若窗口加载晚于 boot 完成导致
+  // pi:messages 事件丢失，这里补发，保证重启后能看到上次的对话记录
+  setTimeout(() => {
+    for (const workspace of host.snapshot().workspaces) {
+      if ((workspace.messages || []).length) host.replaceMessages(workspace.id, workspace.messages);
+    }
+  }, 800);
 });
 
 let quitting = false;
