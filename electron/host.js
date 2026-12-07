@@ -301,6 +301,27 @@ export class Host {
     return workspace;
   }
 
+  // 清除全部本地历史：每个运行中工作区切到全新会话（释放旧文件句柄），
+  // 抹掉恢复记忆，之后由 main.js 删除磁盘上的全部会话文件
+  async clearAllHistory() {
+    const cleaned = [];
+    for (const workspace of this.workspaces.values()) {
+      try {
+        await this.must(workspace.id).client.newSession();
+        const state = await this.must(workspace.id).client.getState().catch(() => null);
+        workspace.sessionFile = state?.sessionFile || "";
+      } catch {}
+      this.lastSessions.set(workspace.cwd, workspace.sessionFile || "");
+      workspace.messages = [];
+      workspace.sessionName = "";
+      this.replaceMessages(workspace.id, []);
+      this.patch(workspace.id, { sessionName: "" });
+      cleaned.push(workspace.id);
+    }
+    this.scheduleSave();
+    return cleaned;
+  }
+
   onEvent(id, event) {
     const workspace = this.workspaces.get(id);
     if (!workspace) return;

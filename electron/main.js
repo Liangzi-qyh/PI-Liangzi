@@ -438,13 +438,12 @@ function registerIpc() {
   });
 
   ipcMain.handle("workspace:reload", (_event, id) => host.reload(id));
-  ipcMain.handle("history:clean", () => {
+  ipcMain.handle("history:clean", async () => {
     let removed = 0;
-    let kept = 0;
     let freed = 0;
-    // 会话记录：保留 state.json 登记的活跃会话 + 最近 2 分钟内有写入的文件
-    const state = readJson(path.join(desktopDir, "state.json"), {});
-    const keepFiles = new Set((state.workspaces || []).map((w) => w.sessionFile).filter(Boolean));
+    // 1. 运行中工作区全部切到全新会话（释放文件句柄 + 抹掉恢复记忆 + 清空界面）
+    try { await host.clearAllHistory(); } catch {}
+    // 2. 删除全部本地会话记录（无白名单——用户要求清除即全部清除）
     const sessionsRoot = path.join(agentDir, "sessions");
     if (existsSync(sessionsRoot)) {
       for (const dir of readdirSync(sessionsRoot)) {
@@ -455,7 +454,6 @@ function registerIpc() {
           let st;
           try { st = statSync(fp); } catch { continue; }
           if (!st.isFile()) continue;
-          if (keepFiles.has(fp) || Date.now() - st.mtimeMs < 120000) { kept++; continue; }
           freed += st.size;
           rmSync(fp, { force: true });
           removed++;
@@ -480,7 +478,7 @@ function registerIpc() {
       rmSync(catalog, { force: true });
       removed++;
     }
-    return { ok: true, removed, kept, freedMB: Math.round((freed / 1048576) * 10) / 10 };
+    return { ok: true, removed, kept: 0, freedMB: Math.round((freed / 1048576) * 10) / 10 };
   });
   ipcMain.handle("workspace:command", async (_event, { id, name, payload }) => {
     if (name === "import") {
@@ -566,7 +564,9 @@ app.whenReady().then(async () => {
   // pi:messages 事件丢失，这里补发，保证重启后能看到上次的对话记录
   setTimeout(() => {
     for (const workspace of host.snapshot().workspaces) {
-      if ((workspace.messages || []).length) host.replaceMessages(workspace.id, workspace.messages);
+      const count = (workspace.messages || []).length;
+      logLine(`[restore-replay] ${workspace.cwd} messages=${count}`);
+      if (count) host.replaceMessages(workspace.id, workspace.messages);
     }
   }, 800);
 });

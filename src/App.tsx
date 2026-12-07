@@ -290,7 +290,10 @@ export function App() {
       setWorkspaces(snapshot.workspaces);
       setActiveId((current) => current || snapshot.workspaces[0]?.id || "");
       const seeded: Record<string, ChatMessage[]> = {};
-      for (const workspace of snapshot.workspaces) seeded[workspace.id] = historyToChat((workspace.messages || []) as never[]);
+      for (const workspace of snapshot.workspaces) {
+        seeded[workspace.id] = historyToChat((workspace.messages || []) as never[]);
+        console.log(`[seed] ${workspace.cwd} messages=${(workspace.messages || []).length}`);
+      }
       setChats(seeded);
     }).catch((error) => setNotice(String(error)));
     // 兑底：若首次 get 时工作区还在恢复中（boot 未完成），延后补拉一次。
@@ -303,7 +306,9 @@ export function App() {
           return [...map.values()];
         });
         for (const workspace of snapshot.workspaces) {
-          if ((workspace.messages || []).length) {
+          const count = (workspace.messages || []).length;
+          console.log(`[backstop] ${workspace.cwd} messages=${count}`);
+          if (count) {
             setChats((current) => (current[workspace.id]?.length ? current : { ...current, [workspace.id]: historyToChat(workspace.messages as never[]) }));
           }
         }
@@ -311,7 +316,10 @@ export function App() {
     }, 2500);
     const stops = [
       window.pi.onWorkspace(applyWorkspace),
-      window.pi.onMessages(({ id, messages }) => setChats((current) => ({ ...current, [id]: historyToChat(messages) }))),
+      window.pi.onMessages(({ id, messages }) => {
+        console.log(`[pi:messages] ${id} count=${messages?.length || 0}`);
+        setChats((current) => ({ ...current, [id]: historyToChat(messages) }));
+      }),
       window.pi.onEvent(({ id, event }) => setChats((current) => ({ ...current, [id]: applyEvent(current[id] || [], event) }))),
       window.pi.onClosed(({ id }) => {
         setWorkspaces((current) => {
@@ -2211,15 +2219,15 @@ export function App() {
         <div className="overlay" onMouseDown={() => setCleanSheet(false)}>
           <div className="sheet" onMouseDown={(event) => event.stopPropagation()}>
             <h2>清除本地历史</h2>
-            <p className="ckpt-hint">安全清除，随时可做，无需退出应用：</p>
+            <p className="ckpt-hint">清除后所有工作区立即开始全新会话，重启后不会出现旧对话：</p>
             <div className="clean-list">
               <div className="clean-row remove">
                 <b>将清除</b>
-                <span>其他会话的对话记录（含闪退残留的孤儿会话）、全部检查点快照、插件目录快照缓存</span>
+                <span>全部对话记录（包括当前对话）、恢复记忆、全部检查点快照、插件目录快照缓存</span>
               </div>
               <div className="clean-row keep">
                 <b>将保留</b>
-                <span>正在使用的会话记录、工作区列表、模型与 GitHub 登录、背景图片</span>
+                <span>工作区列表、模型配置、GitHub 登录、背景图片</span>
               </div>
             </div>
             <div className="actions">
