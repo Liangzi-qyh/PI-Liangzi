@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, screen, shell } from "electron";
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Host } from "./host.js";
 import { listFiles, readWorkspaceFile, workspaceFilePath, writeWorkspaceFile } from "./files.js";
@@ -446,38 +446,38 @@ function registerIpc() {
     const state = readJson(path.join(desktopDir, "state.json"), {});
     const keepFiles = new Set((state.workspaces || []).map((w) => w.sessionFile).filter(Boolean));
     const sessionsRoot = path.join(agentDir, "sessions");
-    if (fs.existsSync(sessionsRoot)) {
-      for (const dir of fs.readdirSync(sessionsRoot)) {
+    if (existsSync(sessionsRoot)) {
+      for (const dir of readdirSync(sessionsRoot)) {
         const full = path.join(sessionsRoot, dir);
-        if (!fs.statSync(full).isDirectory()) continue;
-        for (const file of fs.readdirSync(full)) {
+        if (!statSync(full).isDirectory()) continue;
+        for (const file of readdirSync(full)) {
           const fp = path.join(full, file);
           let st;
-          try { st = fs.statSync(fp); } catch { continue; }
+          try { st = statSync(fp); } catch { continue; }
           if (!st.isFile()) continue;
           if (keepFiles.has(fp) || Date.now() - st.mtimeMs < 120000) { kept++; continue; }
           freed += st.size;
-          fs.rmSync(fp, { force: true });
+          rmSync(fp, { force: true });
           removed++;
         }
-        if (!fs.readdirSync(full).length) fs.rmdirSync(full);
+        if (!readdirSync(full).length) rmdirSync(full);
       }
     }
     // 检查点快照
     const ckptRoot = path.join(desktopDir, "checkpoints");
-    if (fs.existsSync(ckptRoot)) {
-      for (const dir of fs.readdirSync(ckptRoot)) {
+    if (existsSync(ckptRoot)) {
+      for (const dir of readdirSync(ckptRoot)) {
         const full = path.join(ckptRoot, dir);
-        try { freed += fs.statSync(full).size; } catch {}
-        fs.rmSync(full, { recursive: true, force: true });
+        try { freed += statSync(full).size; } catch {}
+        rmSync(full, { recursive: true, force: true });
         removed++;
       }
     }
     // 插件目录快照缓存
     const catalog = path.join(desktopDir, "catalog.json");
-    if (fs.existsSync(catalog)) {
-      try { freed += fs.statSync(catalog).size; } catch {}
-      fs.rmSync(catalog, { force: true });
+    if (existsSync(catalog)) {
+      try { freed += statSync(catalog).size; } catch {}
+      rmSync(catalog, { force: true });
       removed++;
     }
     return { ok: true, removed, kept, freedMB: Math.round((freed / 1048576) * 10) / 10 };
